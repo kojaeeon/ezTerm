@@ -30,6 +30,7 @@ import {
 import { ReconnectLoop } from '@/lib/reconnect-loop';
 import { LOCAL_FILE_DROP, parseLocalCwd, type LocalFileDrop } from '@/lib/local-file-drop';
 import { parseRemoteCwd, remoteCwdCommand } from '@/lib/remote-cwd';
+import { scriptInput, scriptTerminals, type TerminalScript } from '@/lib/terminal-scripts';
 
 /** How a connect attempt ended — drives the auto-reconnect loop.
  *  - `fatal`: the user has to act (host-key prompt, auth fix, X server,
@@ -93,6 +94,7 @@ interface LiveConnection {
   onData: { dispose(): void } | null;
   unlisten: (() => void) | null;
   disconnect: (id: number) => Promise<void>;
+  write: (id: number, bytes: number[]) => Promise<void>;
 }
 
 interface Props {
@@ -138,6 +140,28 @@ export function TerminalView({ tab, visible, openRemoteEditor }: Props) {
   const resizeObsRef = useRef<ResizeObserver | null>(null);
   const resizeRafRef = useRef<null | (() => void)>(null);
   const connectionIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const terminal = {
+      selection: () => bundleRef.current?.terminal.getSelection() ?? '',
+      run: async (script: TerminalScript, connectionId: number) => {
+        const connection = connRef.current;
+        const xterm = bundleRef.current?.terminal;
+        if (!xterm || !connection?.onData || connection.id !== connectionId) {
+          throw new Error('The terminal connection changed. Try again.');
+        }
+        if (xterm.buffer.active.type === 'alternate') {
+          throw new Error('Return to the shell prompt before running a script.');
+        }
+        const input = scriptInput(script, xterm.modes.bracketedPasteMode && !xterm.options.ignoreBracketedPasteMode);
+        await connection.write(connectionId, Array.from(new TextEncoder().encode(input)));
+        if (connRef.current === connection && useTabs.getState().activeId === tab.tabId) xterm.focus();
+      },
+    };
+    scriptTerminals.set(tab.tabId, terminal);
+    return () => { scriptTerminals.delete(tab.tabId); };
+  }, [tab.tabId]);
+
   useEffect(() => {
     if (tab.session.session_kind !== 'local') return;
     const onDrop = (event: Event) => {
@@ -454,7 +478,7 @@ export function TerminalView({ tab, visible, openRemoteEditor }: Props) {
         return softFail('reconnected, but could not reattach to the remote session');
       }
       const conn: LiveConnection = {
-        id: cid, output, stopWatchdog: null, onData: null, unlisten: null, disconnect: term.disconnect,
+        id: cid, output, stopWatchdog: null, onData: null, unlisten: null, disconnect: term.disconnect, write: term.write,
       };
       connRef.current = conn;
       const isLive = () => connRef.current === conn;
