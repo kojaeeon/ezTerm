@@ -95,6 +95,42 @@ pub async fn local_files_list(state: State<'_, AppState>, path: String) -> Resul
 }
 
 #[tauri::command]
+pub async fn local_files_archive_destination(
+    state: State<'_, AppState>,
+    source: String,
+    parent: Option<String>,
+) -> Result<String> {
+    super::require_unlocked(&state).await?;
+    tokio::task::spawn_blocking(move || {
+        let path = crate::archive::destination(
+            std::path::Path::new(&source),
+            parent.as_deref().map(std::path::Path::new),
+        )?;
+        Ok(display_path(&path))
+    })
+    .await
+    .map_err(|e| AppError::Validation(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn local_files_extract(
+    state: State<'_, AppState>,
+    source: String,
+    destination: String,
+) -> Result<String> {
+    super::require_unlocked(&state).await?;
+    tokio::task::spawn_blocking(move || {
+        let path = crate::archive::extract(
+            std::path::Path::new(&source),
+            std::path::Path::new(&destination),
+        )?;
+        Ok(display_path(&path))
+    })
+    .await
+    .map_err(|e| AppError::Validation(e.to_string()))?
+}
+
+#[tauri::command]
 pub async fn local_files_roots(state: State<'_, AppState>) -> Result<Vec<String>> {
     super::require_unlocked(&state).await?;
     tokio::task::spawn_blocking(|| {

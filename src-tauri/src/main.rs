@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod archive;
 mod backup;
 mod commands;
 mod db;
@@ -44,6 +45,8 @@ async fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::terminal::terminal_save_log,
             commands::files::local_files_list,
+            commands::files::local_files_archive_destination,
+            commands::files::local_files_extract,
             commands::files::local_files_roots,
             commands::files::local_files_copy,
             commands::files::local_files_icons,

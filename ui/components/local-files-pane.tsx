@@ -18,6 +18,7 @@ import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn }
 import { FileSortButton } from './file-sort-button';
 
 const PATH_KEY = 'ezterm.localFilesPath';
+const isArchive = (entry: LocalEntry) => !entry.is_dir && /\.(7z|zip|jar|war|ear)$/i.test(entry.name);
 
 function sizeLabel(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -46,6 +47,8 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
   const [preferences, setPreferences] = useState(readFileBrowserPrefs);
   const [popupMenu, setPopupMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [renameFavorite, setRenameFavorite] = useState<FavoriteFolder | null>(null);
+  const [archive, setArchive] = useState<{ entry: LocalEntry; destination: string } | null>(null);
+  const [openExtracted, setOpenExtracted] = useState(true);
   const cancelDrag = useCallback(() => { dragCancel.current?.(); }, []);
   const cancelNavigation = useCallback(() => { sequence.current++; }, []);
 
@@ -140,6 +143,16 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
     catch (e) { toast.danger('Could not open file', errMessage(e)); }
   }
 
+  async function promptExtract(entry: LocalEntry) {
+    try {
+      const destination = await api.localFilesArchiveDestination(entry.path);
+      setOpenExtracted(true);
+      setArchive({ entry, destination });
+    } catch (e) {
+      toast.danger('압축 풀기 실패', errMessage(e));
+    }
+  }
+
   async function chooseFolder() {
     try {
       const path = await open({ directory: true, multiple: false, defaultPath: listing?.path });
@@ -224,7 +237,7 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
               event.preventDefault();
               setPopupMenu(null);
               setSelected(entry.path);
-              setContextMenu({ x: Math.max(0, Math.min(event.clientX, window.innerWidth - 220)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - (entry.is_dir ? 250 : 170))), entry });
+              setContextMenu({ x: Math.max(0, Math.min(event.clientX, window.innerWidth - 220)), y: Math.max(0, Math.min(event.clientY, window.innerHeight - (entry.is_dir ? 250 : isArchive(entry) ? 200 : 170))), entry });
             }}>
               <td className="max-w-0 w-full"><button type="button" className="w-full text-left flex items-center gap-2 px-2 py-1 focus-ring" title={entry.is_dir ? entry.path : `${entry.path}\nDrag to a local shell to copy`} onPointerDown={(event) => {
                 if (entry.is_dir) return;
@@ -267,6 +280,7 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
       <ResizeHandle width={width} min={260} max={640} defaultWidth={360} onChange={setWidth} label="Resize local files" />
       {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)} items={[
         { label: contextMenu.entry.is_dir ? '폴더 열기' : '열기 / 실행', onClick: () => { void openEntry(contextMenu.entry); } },
+        ...(isArchive(contextMenu.entry) ? [{ label: '압축 풀기…', onClick: () => { void promptExtract(contextMenu.entry); } }] : []),
         { label: '파일 탐색기 열기', onClick: () => { void api.localFilesExplorer(contextMenu.entry.path).catch((e) => toast.danger('탐색기 열기 실패', errMessage(e))); } },
         { separator: true },
         { label: '파일 경로 복사', onClick: () => { void writeText(contextMenu.entry.path).then(() => toast.success('경로 복사 완료', contextMenu.entry.path)).catch((e) => toast.danger('경로 복사 실패', errMessage(e))); } },
@@ -274,6 +288,38 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
         ...(contextMenu.entry.is_dir ? [{ separator: true }, ...folderMenu(contextMenu.entry.path).slice(1)] : []),
       ]} />}
       {popupMenu && <ContextMenu x={popupMenu.x} y={popupMenu.y} items={popupMenu.items} onClose={() => setPopupMenu(null)} />}
+      {archive && <PromptDialog
+        title={`압축 풀기 · ${archive.entry.name}`}
+        label="해제 위치 (새 폴더)"
+        initialValue={archive.destination}
+        confirmText="압축 풀기"
+        cancelText="취소"
+        onBrowse={async () => {
+          try {
+            const parent = await open({ directory: true, multiple: false, defaultPath: listing?.path });
+            return typeof parent === 'string' ? await api.localFilesArchiveDestination(archive.entry.path, parent) : undefined;
+          } catch (e) {
+            throw new Error(errMessage(e));
+          }
+        }}
+        onCancel={() => setArchive(null)}
+        onConfirm={async (destination) => {
+          try {
+            const extracted = await api.localFilesExtract(archive.entry.path, destination);
+            setArchive(null);
+            toast.success('압축 풀기 완료', extracted);
+            if (openExtracted) await navigate(extracted);
+            else if (listing) await navigate(listing.path, undefined, true);
+          } catch (e) {
+            throw new Error(errMessage(e));
+          }
+        }}
+      >
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={openExtracted} onChange={(e) => setOpenExtracted(e.target.checked)} />
+          완료 후 로컬 파일 창에서 결과 폴더 열기
+        </label>
+      </PromptDialog>}
       {renameFavorite && <PromptDialog title="즐겨찾기 이름 변경" label="이름" initialValue={renameFavorite.name} confirmText="저장" cancelText="취소" validate={(value) => value.trim().length > 100 ? '이름은 100자 이내로 입력하세요.' : null} onCancel={() => setRenameFavorite(null)} onConfirm={(name) => {
         savePreferences({ ...preferences, favorites: preferences.favorites.map((item) => folderKey(item.path) === folderKey(renameFavorite.path) ? { ...item, name } : item) });
         setRenameFavorite(null);

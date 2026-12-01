@@ -1,9 +1,11 @@
-# ezTerm main 변경 후 수동 포터블 배포
+# ezTerm 포터블 수동 배포 절차
 
 ezTerm main의 변경 작업이 완료되면 해당 커밋의 Windows x64 포터블을 빌드하고
 kojaeeon/move의 portable/ezterm/에 ZIP으로 반영합니다.
 빌드 성공만으로 완료라고 보고하지 않으며 move main 반영까지 확인합니다.
-이 문서는 수동 작업 절차이며 자동 배포 트리거를 추가하지 않습니다.
+평소에는 ezTerm main에 푸시하면 Windows 빌드가 시작되고,
+move의 Import ezTerm portable 워크플로가 15분 간격으로 최신 main 빌드를 확인합니다.
+아래 수동 절차는 워크플로에서 복구하기 어려운 경우에 사용합니다.
 
 ## 배포 구성
 
@@ -41,7 +43,6 @@ if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $sourceSha -or $run.head_branch -n
 ~~~
 
 기존 Windows EXE 액션은 UI 빌드, Helix 스테이징, Rust MSVC 빌드와 포터블 묶음을 수행합니다.
-일부 소스 경로의 push에서만 자동 실행되므로 모든 main 변경에 빌드가 생긴다고 가정하지 않습니다.
 빌드 실패 시 기존 배포 ZIP을 유지하고 실패 원인을 보고합니다.
 
 ## 2. 원본 artifact ZIP 다운로드와 검증
@@ -103,13 +104,6 @@ if ($LASTEXITCODE -ne 0) { throw 'move 푸시 실패' }
 소스 main이 빌드 도중 이동했다면 최신 변경을 포함하도록 다시 빌드하거나 이번 ZIP의 SHA를 명확히 보고합니다.
 force push를 사용하지 않으며 portable/ezterm 이외의 포터블·play 파일은 수정하거나 삭제하지 않습니다.
 원격 move main에서 ZIP·SHA256SUMS·README와 배포 커밋 반영을 확인합니다.
-
-## 기존 가져오기 액션 주의
-
-move의 .github/workflows/import-ezterm.yml은 이 문서 작성 시점에 RUN_ID와 기대 SOURCE_SHA가
-과거의 특정 빌드로 고정되어 있습니다. 그대로 실행하면 최신 main을 가져오지 않습니다.
-이 수동 절차에서는 해당 액션을 사용하지 않고 검증한 artifact를 직접 반영합니다.
-워크플로 수정은 별도 작업으로 처리합니다.
 
 ## 완료 보고
 

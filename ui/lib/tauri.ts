@@ -63,6 +63,10 @@ export const api = {
   localFilesClipboard: (path: string) => invoke<void>('local_files_clipboard', { path }),
   localFilesOpen: (path: string) => invoke<void>('local_files_open', { path }),
   localFilesList: (path: string) => invoke<LocalListing>('local_files_list', { path }),
+  localFilesArchiveDestination: (source: string, parent?: string) =>
+    invoke<string>('local_files_archive_destination', { source, parent }),
+  localFilesExtract: (source: string, destination: string) =>
+    invoke<string>('local_files_extract', { source, destination }),
   localFilesRoots: () => invoke<string[]>('local_files_roots'),
   // Vault
   vaultStatus: () => invoke<VaultStatus>('vault_status'),
