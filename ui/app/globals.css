@@ -34,6 +34,11 @@
   --fg:          226 228 233;
   --muted:       150 156 168;
   --accent:       88 148 225;
+  --file-blue:   #a4c8ff;
+  --file-purple: #d7adfb;
+  --file-teal:   #6bdbca;
+  --file-orange: #ffbb90;
+  --file-gold:   #f6d178;
 
   --success:    74 170 120;
   --warning:   220 170  70;
@@ -55,12 +60,24 @@
   --fg:           24  27  33;
   --muted:       100 109 123;
   --accent:       30 110 205;
+  --file-blue:   #174c9d;
+  --file-purple: #6534a0;
+  --file-teal:   #005b54;
+  --file-orange: #934100;
+  --file-gold:   #745300;
 
   --success:   30 130  80;
   --warning:  180 125  30;
   --danger:   185  40  50;
   --selection:176 206 247;
 }
+
+[data-file-type="source"], [data-file-age="today"] { color: var(--file-blue); }
+[data-file-type="config"] { color: var(--file-purple); }
+[data-file-type="text"], [data-file-age="recent"] { color: var(--file-teal); }
+[data-file-type="script"] { color: var(--file-orange); }
+[data-file-type="archive"] { color: var(--file-gold); }
+[data-file-age="recent"] { font-weight: 600; }
 
 html, body, #__next { height: 100%; }
 /* The app fills the webview exactly — never scroll the document itself.

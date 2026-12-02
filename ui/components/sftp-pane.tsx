@@ -1,7 +1,8 @@
 'use client';
-import { FILE_MODIFIED_COL_W } from '@/lib/file-date';
+import { FILE_MODIFIED_COL_W, remoteFileModified } from '@/lib/file-date';
 import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn } from '@/lib/file-sort';
 import { FileSortButton } from './file-sort-button';
+import { useFileListNow } from './file-list-text';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Inbox, Loader2, RefreshCw, Upload, UploadCloud } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -134,10 +135,14 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
   isVisible?: boolean;
   onEzEdit: (connectionId: number, path: string) => void;
 }) {
+  const now = useFileListNow(isVisible);
   const [entries, setEntries] = useState<SftpEntry[]>([]);
   const [sort, setSort] = useState(DEFAULT_FILE_SORT);
   const onSort = (column: FileSortColumn) => setSort((current) => nextFileSort(current, column));
-  const sortedEntries = useMemo(() => sortFileEntries(entries, sort, (entry) => entry.mtime_unix), [entries, sort]);
+  const sortedEntries = useMemo(
+    () => sortFileEntries(entries, sort, (entry) => remoteFileModified(entry.mtime_unix)),
+    [entries, sort],
+  );
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<TrackedTransfer[]>([]);
@@ -815,6 +820,7 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
             <SftpFileRow
               key={e.full_path}
               entry={e}
+              now={now}
               template={template}
               selected={selected.has(e.full_path)}
               onOpen={navigateInto}

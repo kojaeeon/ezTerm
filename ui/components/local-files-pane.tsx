@@ -16,6 +16,7 @@ import { FILE_BROWSER_PREFS_KEY, folderKey, readFileBrowserPrefs, type FileBrows
 
 import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn } from '@/lib/file-sort';
 import { FileSortButton } from './file-sort-button';
+import { FileModifiedText, FileNameText, useFileListNow } from './file-list-text';
 
 const PATH_KEY = 'ezterm.localFilesPath';
 const isArchive = (entry: LocalEntry) => !entry.is_dir && /\.(7z|zip|jar|war|ear)$/i.test(entry.name);
@@ -28,6 +29,7 @@ function sizeLabel(size: number): string {
 }
 
 export function LocalFilesPane({ onClose }: { onClose: () => void }) {
+  const now = useFileListNow();
   const [sort, setSort] = useState(DEFAULT_FILE_SORT);
   const onSort = (column: FileSortColumn) => setSort((current) => nextFileSort(current, column));
   const [listing, setListing] = useState<LocalListing | null>(null);
@@ -264,10 +266,13 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
                   onEnd: () => { if (hovered) delete hovered.dataset.localCopyHover; setDraggingFile(null); },
                 });
               }} onClick={() => setSelected(entry.path)} onDoubleClick={() => { void openEntry(entry); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void openEntry(entry); } }}>
-                <LocalFileIcon entry={entry} /><span className="truncate">{entry.name}</span>
+                <LocalFileIcon entry={entry} />
+                <span className="truncate"><FileNameText name={entry.name} colorExtension={!entry.is_dir} /></span>
               </button></td>
               <td className="px-2 py-1 text-muted text-right whitespace-nowrap">{entry.is_dir ? '—' : sizeLabel(entry.size)}</td>
-              <td className="px-2 py-1 text-muted font-mono tabular-nums whitespace-nowrap">{formatFileModified(entry.modified)}</td>
+              <td className="px-2 py-1 text-muted font-mono tabular-nums whitespace-nowrap">
+                <FileModifiedText value={entry.modified} now={now} />
+              </td>
             </tr>
           ))}</tbody>
         </table>

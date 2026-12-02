@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
-import { formatFileModified } from '@/lib/file-date';
+import { remoteFileModified } from '@/lib/file-date';
+import { FileModifiedText, FileNameText } from './file-list-text';
 import { File, FileCog, FileQuestion, FileSymlink, FileX, Folder, FolderSymlink } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { SftpEntry } from '@/lib/types';
@@ -18,6 +19,7 @@ const ICONS: Record<EntryKind, { Icon: LucideIcon; cls: string }> = {
 
 interface Props {
   entry: SftpEntry;
+  now: number;
   /** `grid-template-columns` shared with the header row so the cells line
    *  up — see `sftpGridTemplate` in sftp-pane. */
   template: string;
@@ -54,7 +56,7 @@ function formatMode(mode: number): string {
 }
 
 export function SftpFileRow({
-  entry, template, selected, onOpen, onContext, onFolderDrop, onSelectMouseDown,
+  entry, now, template, selected, onOpen, onContext, onFolderDrop, onSelectMouseDown,
 }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
@@ -107,7 +109,7 @@ export function SftpFileRow({
       <span className="truncate flex items-center gap-1.5 min-w-0" title={entryTitle(entry)}>
         <Icon size={13} className={`${iconCls} shrink-0`} aria-hidden="true" />
         <span className={`truncate min-w-0 ${kind === 'broken-link' ? 'text-muted line-through' : ''}`}>
-          {entry.name}
+          <FileNameText name={entry.name} colorExtension={kind === 'file' || kind === 'file-link'} />
         </span>
         {entry.is_symlink && entry.link_target && (
           // Capped at half the cell so a long target never hides the name.
@@ -118,7 +120,7 @@ export function SftpFileRow({
         {entry.is_dir ? '' : formatSize(entry.size)}
       </span>
       <span className="text-muted font-mono tabular-nums whitespace-nowrap">
-        {formatFileModified(entry.mtime_unix)}
+        <FileModifiedText value={remoteFileModified(entry.mtime_unix)} now={now} />
       </span>
       <span className="text-muted font-mono">{formatMode(entry.mode)}</span>
     </div>
