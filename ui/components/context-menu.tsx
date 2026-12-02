@@ -15,11 +15,13 @@ export function ContextMenu({
   x,
   y,
   items,
+  maxHeight,
   onClose,
 }: {
   x: number;
   y: number;
   items: MenuItem[];
+  maxHeight?: number;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -41,7 +43,7 @@ export function ContextMenu({
   return (
     <div
       ref={ref}
-      style={{ top: y, left: x }}
+      style={{ top: y, left: x, maxHeight, overflowY: maxHeight ? 'auto' : undefined }}
       className="fixed z-50 min-w-[200px] rounded-md border border-border bg-surface shadow-menu py-1 text-xs dialog-in"
       role="menu"
     >

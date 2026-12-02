@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { HardDrive, PanelLeftOpen } from 'lucide-react';
+import { ScriptsMenu } from './scripts-menu';
 import { LocalFilesPane } from './local-files-pane';
 import { api } from '@/lib/tauri';
 import { useTabs } from '@/lib/tabs-store';
@@ -264,6 +265,7 @@ export function MainShell({ onLock }: { onLock: () => void }) {
             <button type="button" aria-pressed={localFilesOpen} onClick={() => setLocalFilesOpen((open) => !open)} className="flex items-center gap-1.5 px-2 py-1 rounded text-xs hover:bg-surface2 focus-ring" title="Show or hide local file explorer">
               <HardDrive size={13} />Local files
             </button>
+            <ScriptsMenu />
           </div>
           <div className="flex flex-1 min-w-0 min-h-0">
             {localFilesOpen && <LocalFilesPane onClose={() => setLocalFilesOpen(false)} />}
