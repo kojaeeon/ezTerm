@@ -130,7 +130,7 @@ export function ScriptsMenu() {
           ref={dialogRef}
           aria-labelledby="script-dialog-title"
           onCancel={(event) => { event.preventDefault(); setDialog(null); }}
-          className="fixed inset-0 m-auto max-h-[90vh] w-[min(40rem,calc(100vw-2rem))] overflow-auto rounded-lg border border-border bg-surface p-5 text-sm text-fg shadow-menu backdrop:bg-black/45"
+          className={`fixed inset-0 m-auto max-h-[90vh] overflow-auto rounded-lg border border-border bg-surface p-5 text-sm text-fg shadow-menu backdrop:bg-black/45 ${dialog === 'manage' ? 'w-[min(40rem,calc(100vw-2rem))]' : 'w-[min(52rem,calc(100vw-2rem))]'}`}
         >
           {dialog === 'manage' ? (
             <ManageScripts scripts={scripts} onEdit={setDialog} onClose={() => setDialog(null)}
@@ -265,7 +265,8 @@ function ScriptEditor({ initial, scripts, canRun, selection, onSave, onClose }: 
             setMessage('');
           }}>Use terminal selection</button>
         </div>
-        <textarea id="script-command" required rows={7} spellCheck={false} className={`${field} font-mono`}
+        <textarea id="script-command" required rows={10} spellCheck={false}
+          className={`${field} min-h-24 max-h-[65vh] w-full resize-y overflow-auto font-mono`}
           value={script.command} onChange={(event) => setScript({ ...script, command: event.target.value })} />
         {script.command.trim() && commandError && <span role="alert" className="text-danger">{commandError}</span>}
       </div>
