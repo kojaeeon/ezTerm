@@ -253,7 +253,7 @@ pub struct LocalEditFile {
 pub async fn ezedit_local(
     state: State<'_, AppState>,
     app: AppHandle,
-    connection_id: u64,
+    connection_id: Option<u64>,
     file: LocalEditFile,
     encoding: Option<EditEncoding>,
     size: (u16, u16),
@@ -261,14 +261,16 @@ pub async fn ezedit_local(
     output: Channel<InvokeResponseBody>,
 ) -> Result<EditOutcome> {
     require_unlocked(&state).await?;
-    let shell = state
-        .local
-        .get(connection_id)
-        .await
-        .ok_or(AppError::NotFound)?;
-    if shell.wsl_meta.is_some() {
+    if let Some(id) = connection_id {
+        let shell = state.local.get(id).await.ok_or(AppError::NotFound)?;
+        if shell.wsl_meta.is_some() {
+            return Err(AppError::Validation(
+                "ezedit requires a local shell tab".into(),
+            ));
+        }
+    } else if !file.path.is_absolute() || file.cwd.is_some() {
         return Err(AppError::Validation(
-            "ezedit requires a local shell tab".into(),
+            "Choose an absolute path in Local files".into(),
         ));
     }
     let document = resolve_local_path(&file.path, file.cwd.as_deref())?;
@@ -278,7 +280,8 @@ pub async fn ezedit_local(
     let original = match fs::metadata(&document).await {
         Ok(metadata) if metadata.is_file() => Some(read_local_prefix(&document).await?),
         Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
+            if connection_id.is_some()
+                && error.kind() == std::io::ErrorKind::NotFound
                 && fs::metadata(directory).await?.is_dir() =>
         {
             None

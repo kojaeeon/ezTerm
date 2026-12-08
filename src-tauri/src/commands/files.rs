@@ -414,3 +414,113 @@ mod tests {
         );
     }
 }
+
+#[tauri::command]
+pub async fn local_files_duplicate(
+    state: State<'_, AppState>,
+    source: String,
+    name: String,
+) -> Result<String> {
+    super::require_unlocked(&state).await?;
+    tokio::task::spawn_blocking(move || duplicate_local(std::path::Path::new(&source), &name))
+        .await
+        .map_err(|e| AppError::Validation(e.to_string()))?
+}
+
+fn duplicate_local(source: &std::path::Path, name: &str) -> Result<String> {
+    if !source.is_absolute() {
+        return Err(AppError::Validation(
+            "An absolute file path is required".into(),
+        ));
+    }
+    if !valid_duplicate_name(name) {
+        return Err(AppError::Validation(
+            "Enter a valid Windows file name".into(),
+        ));
+    }
+    let parent = std::fs::canonicalize(source.parent().ok_or(AppError::NotFound)?)?;
+    let source = parent.join(source.file_name().ok_or(AppError::NotFound)?);
+    if !std::fs::symlink_metadata(&source)?.is_file() {
+        return Err(AppError::Validation(
+            "Only regular files can be duplicated".into(),
+        ));
+    }
+    let mut input = std::fs::File::open(source)?;
+    let destination = parent.join(name);
+    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    std::io::copy(&mut input, temp.as_file_mut())?;
+    temp.as_file().sync_all()?;
+    temp.persist_noclobber(&destination).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            AppError::Validation("A file with this name already exists".into())
+        } else {
+            e.error.into()
+        }
+    })?;
+    Ok(display_path(&destination))
+}
+
+fn valid_duplicate_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || (["COM", "LPT"].iter().any(|prefix| {
+        stem.strip_prefix(prefix).is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    }));
+    !device
+        && !name.is_empty()
+        && !name.ends_with([' ', '.'])
+        && !name
+            .chars()
+            .any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+
+    #[test]
+    fn copies_binary_bytes_and_never_replaces_a_name() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("원본.bin");
+        let bytes = [0, 255, 48, 0, 3];
+        std::fs::write(&original, bytes).unwrap();
+        duplicate_local(&original, "원본 - 복사본.bin").unwrap();
+        let copy = root.path().join("원본 - 복사본.bin");
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+        std::fs::write(&copy, b"keep").unwrap();
+        assert!(duplicate_local(&original, "원본 - 복사본.bin").is_err());
+        assert!(duplicate_local(&original, "원본.bin").is_err());
+        assert_eq!(std::fs::read(copy).unwrap(), b"keep");
+        assert_eq!(std::fs::read(original).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn rejects_paths_and_windows_devices() {
+        for name in [
+            "../new",
+            r"..\new",
+            "C:new",
+            "a.txt:stream",
+            "NUL.txt",
+            "COM¹.txt",
+            "bad.",
+            ".",
+        ] {
+            assert!(!valid_duplicate_name(name), "{name}");
+        }
+        assert!(valid_duplicate_name(".env - 복사본"));
+    }
+}

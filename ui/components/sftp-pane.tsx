@@ -25,6 +25,7 @@ import { SftpFileRow } from './sftp-file-row';
 import { TransferStatus, type TrackedTransfer } from './transfer-status';
 import { ConfirmDialog } from './confirm-dialog';
 import { PromptDialog } from './prompt-dialog';
+import { duplicateName } from '@/lib/file-duplicate';
 import { EmptyState } from './empty-state';
 import { ResizeHandle } from './resize-handle';
 import { FORWARDS_PANE_W, TERMINAL_MIN_W } from '@/lib/layout';
@@ -107,7 +108,8 @@ function joinRemote(dir: string, name: string): string {
 
 type PendingPrompt =
   | { kind: 'mkdir' }
-  | { kind: 'rename'; entry: SftpEntry };
+  | { kind: 'rename'; entry: SftpEntry }
+  | { kind: 'duplicate'; entry: SftpEntry; connectionId: number };
 
 type PendingConfirm =
   | { kind: 'delete'; entry: SftpEntry };
@@ -387,6 +389,9 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
           }
         },
       });
+    }
+    if (tab.session.session_kind === 'ssh' && !e.is_dir && !e.is_symlink && !e.is_special && paths.length === 1) {
+      items.push({ label: '파일 복제…', disabled: !opened || tab.status !== 'connected', onClick: () => setPrompt({ kind: 'duplicate', entry: e, connectionId: cid }) });
     }
     items.push({ label: 'Rename…', onClick: () => setPrompt({ kind: 'rename', entry: e }) });
     items.push({ label: 'Delete', danger: true, onClick: () => setConfirm({ kind: 'delete', entry: e }) });
@@ -862,6 +867,20 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
             toast.success('Directory created', name);
           }}
         />
+      )}
+
+      {prompt?.kind === 'duplicate' && (
+        <PromptDialog title={`파일 복제: ${prompt.entry.name}`} label="새 파일 이름"
+          initialValue={duplicateName(prompt.entry.name)} confirmText="복제" cancelText="취소"
+          onCancel={() => setPrompt(null)} onConfirm={async (name) => {
+            if (tab.connectionId !== prompt.connectionId || tab.status !== 'connected') {
+              throw new Error('SSH 연결이 바뀌었습니다. 파일 메뉴에서 다시 시도하세요.');
+            }
+            await api.sftpDuplicate(prompt.connectionId, prompt.entry.full_path, name);
+            setPrompt(null);
+            refresh();
+            toast.success('파일 복제 완료', name);
+          }} />
       )}
 
       {prompt?.kind === 'rename' && (

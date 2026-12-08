@@ -1,18 +1,21 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { DEFAULT_LOCAL_FILES_SHORTCUT, localFilesShortcutProblem, storedLocalScripts } from '@/lib/local-files-keymap';
+import { captureScriptShortcut } from '@/lib/terminal-scripts';
 import {
-  Bell, Layers, Monitor, Palette, RefreshCw, ShieldCheck, TerminalSquare, X,
+  Bell, Keyboard, Layers, Monitor, Palette, RefreshCw, ShieldCheck, TerminalSquare, X,
 } from 'lucide-react';
 import { useSettings, type SettingKey, type Settings } from '@/lib/settings';
 import { useTheme } from '@/lib/theme';
 import { getPalette, PALETTE_IDS, PALETTES, type Palette as TerminalPalette, type PaletteId } from '@/lib/palettes';
 
-type SectionId = 'appearance' | 'terminal' | 'sessions' | 'updates' | 'security';
+type SectionId = 'appearance' | 'terminal' | 'sessions' | 'updates' | 'security' | 'keymap';
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Palette }[] = [
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'terminal',   label: 'Terminal',   icon: TerminalSquare },
   { id: 'sessions',   label: 'Sessions',   icon: Layers },
+  { id: 'keymap',     label: '키맵',      icon: Keyboard },
   { id: 'updates',    label: 'Updates',    icon: RefreshCw },
   { id: 'security',   label: 'Security',   icon: ShieldCheck },
 ];
@@ -27,7 +30,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+      if (!e.defaultPrevented && e.key === 'Escape') { e.preventDefault(); onClose(); }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -73,6 +76,7 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             {section === 'appearance' && <AppearanceSection />}
             {section === 'terminal'   && <TerminalSection />}
             {section === 'sessions'   && <SessionsSection />}
+            {section === 'keymap'    && <KeymapSection />}
             {section === 'updates'    && <UpdatesSection />}
             {section === 'security'   && <SecuritySection />}
           </div>
@@ -83,6 +87,53 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 }
 
 /* ---------- sections ---------- */
+
+function KeymapSection() {
+  const value = useSettings((s) => s.settings['keymap.localFiles']);
+  const set = useSettings((s) => s.set);
+  const [capturing, setCapturing] = useState(false);
+  const [error, setError] = useState('');
+
+  function assign(shortcut: string) {
+    const problem = localFilesShortcutProblem(shortcut, storedLocalScripts());
+    setError(problem);
+    if (problem) return;
+    set('keymap.localFiles', shortcut);
+    setCapturing(false);
+  }
+
+  function capture(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (!capturing || event.key === 'Tab') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      setCapturing(false);
+      setError('');
+      return;
+    }
+    if (event.repeat || ['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
+    const next = captureScriptShortcut(event.nativeEvent);
+    if (next) assign(next);
+    else setError('Ctrl+Shift+L처럼 보조 키 2개와 문자·숫자·기능 키를 누르세요.');
+  }
+
+  const conflict = localFilesShortcutProblem(value, storedLocalScripts());
+  return (
+    <Group title="키맵">
+      <Row label="로컬 파일 창 열기 / 닫기" hint="eZTerm 안에서만 동작합니다.">
+        <div className="flex flex-wrap justify-end gap-1">
+          <button className="btn-ghost" type="button" aria-pressed={capturing}
+            onBlur={() => setCapturing(false)} onClick={() => { setCapturing(true); setError(''); }} onKeyDown={capture}>
+            {capturing ? '키를 누르세요…' : value || '미지정'}
+          </button>
+          <button className="btn-ghost" type="button" onClick={() => assign('')}>끄기</button>
+          <button className="btn-ghost" type="button" onClick={() => assign(DEFAULT_LOCAL_FILES_SHORTCUT)}>기본값</button>
+        </div>
+      </Row>
+      {(error || conflict) && <p role="alert" className="mt-2 text-xs text-danger">{error || conflict}</p>}
+    </Group>
+  );
+}
 
 function AppearanceSection() {
   const theme = useTheme((s) => s.theme);

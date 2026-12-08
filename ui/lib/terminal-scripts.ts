@@ -46,6 +46,11 @@ export function scriptCommandError(command: string): string {
   return '';
 }
 
+export function shortcutFormatError(shortcut: string): string {
+  if (!isScriptShortcut(shortcut)) return 'Ctrl+Shift+L처럼 보조 키 2개와 문자·숫자·기능 키를 누르세요.';
+  return reserved.has(shortcut) ? 'eZTerm 또는 WebView의 기본 단축키와 겹칩니다.' : '';
+}
+
 export function scriptShortcutError(script: TerminalScript, scripts: TerminalScript[]): string {
   if (!script.shortcut) return '';
   if (reserved.has(script.shortcut)) return `${script.shortcut} is reserved by ezTerm or the webview.`;

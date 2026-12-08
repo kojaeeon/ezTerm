@@ -163,10 +163,15 @@ export const api = {
 
   ezedit: (connectionId: number, path: string, encoding: EzEditEncoding | null, size: [number, number], ready: Channel<number>, output: Channel<ArrayBuffer>) =>
     invoke<EzEditOutcome>('ezedit', { connectionId, path, encoding, size, ready, output }),
-  ezeditLocal: (connectionId: number, path: string, cwd: string | null, encoding: EzEditEncoding | null, size: [number, number], ready: Channel<number>, output: Channel<ArrayBuffer>) =>
+  ezeditLocal: (connectionId: number | null, path: string, cwd: string | null, encoding: EzEditEncoding | null, size: [number, number], ready: Channel<number>, output: Channel<ArrayBuffer>) =>
     invoke<EzEditOutcome>('ezedit_local', { connectionId, file: { path, cwd }, encoding, size, ready, output }),
 
+  localFilesDuplicate: (source: string, name: string) =>
+    invoke<string>('local_files_duplicate', { source, name }),
+
   // SFTP
+  sftpDuplicate: (connectionId: number, source: string, name: string) =>
+    invoke<void>('sftp_duplicate', { connectionId, source, name }),
   sftpOpen:     (connectionId: number) => invoke<void>('sftp_open', { connectionId }),
   sftpList:     (connectionId: number, path: string) =>
     invoke<SftpEntry[]>('sftp_list', { connectionId, path }),

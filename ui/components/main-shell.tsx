@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { HardDrive, PanelLeftOpen } from 'lucide-react';
 import { ScriptsMenu } from './scripts-menu';
 import { LocalFilesPane } from './local-files-pane';
+import { EzEdit } from './ezedit';
+import { localFilesShortcutProblem, storedLocalScripts } from '@/lib/local-files-keymap';
+import { captureScriptShortcut } from '@/lib/terminal-scripts';
 import { api } from '@/lib/tauri';
 import { useTabs } from '@/lib/tabs-store';
 import { toast } from '@/lib/toast';
@@ -37,6 +40,17 @@ const SIDEBAR_DEFAULT = 240;
 
 export function MainShell({ onLock }: { onLock: () => void }) {
   const [localFilesOpen, setLocalFilesOpen] = useState(false);
+  const [localEditPath, setLocalEditPath] = useState<string | null>(null);
+  const localFilesToggle = useRef<HTMLButtonElement>(null);
+  const localFilesShortcut = useSettings((s) => s.settings['keymap.localFiles']);
+
+  function openLocalEditor(path: string) {
+    if (localEditPath) {
+      toast.info('로컬 ezedit', '현재 파일을 :wq 또는 :q 로 닫은 뒤 다른 파일을 열어주세요.');
+      return;
+    }
+    setLocalEditPath(path);
+  }
   const collapsed  = useTabs((s) => s.sidebarCollapsed);
   const toggle     = useTabs((s) => s.toggleSidebar);
 
@@ -204,6 +218,24 @@ export function MainShell({ onLock }: { onLock: () => void }) {
     return () => { disposed = true; unlisten?.(); };
   }, []);
 
+  useEffect(() => {
+    function onLocalFilesKey(event: KeyboardEvent) {
+      if (!localFilesShortcut || event.defaultPrevented
+          || document.querySelector('[aria-modal="true"], dialog[open]')
+          || captureScriptShortcut(event) !== localFilesShortcut
+          || localFilesShortcutProblem(localFilesShortcut, storedLocalScripts())) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) {
+        if (event.target instanceof HTMLElement
+          && event.target.closest('[aria-label="Local file explorer"]')) localFilesToggle.current?.focus();
+        setLocalFilesOpen((open) => !open);
+      }
+    }
+    window.addEventListener('keydown', onLocalFilesKey, true);
+    return () => window.removeEventListener('keydown', onLocalFilesKey, true);
+  }, [localFilesShortcut]);
+
   // Global Ctrl+B toggles the sidebar.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -262,14 +294,25 @@ export function MainShell({ onLock }: { onLock: () => void }) {
         )}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="h-8 px-2 border-b border-border bg-surface flex items-center shrink-0">
-            <button type="button" aria-pressed={localFilesOpen} onClick={() => setLocalFilesOpen((open) => !open)} className="flex items-center gap-1.5 px-2 py-1 rounded text-xs hover:bg-surface2 focus-ring" title="Show or hide local file explorer">
+            <button type="button" ref={localFilesToggle} aria-pressed={localFilesOpen} onClick={() => setLocalFilesOpen((open) => !open)} className="flex items-center gap-1.5 px-2 py-1 rounded text-xs hover:bg-surface2 focus-ring" title="Show or hide local file explorer">
               <HardDrive size={13} />Local files
             </button>
             <ScriptsMenu />
           </div>
           <div className="flex flex-1 min-w-0 min-h-0">
-            {localFilesOpen && <LocalFilesPane onClose={() => setLocalFilesOpen(false)} />}
-            <div className="flex-1 min-w-0 min-h-0"><TabsShell /></div>
+            {localFilesOpen && <LocalFilesPane onClose={() => setLocalFilesOpen(false)} onEdit={openLocalEditor} />}
+            <div className={localEditPath ? "relative isolate flex-1 min-w-0 min-h-0" : "flex-1 min-w-0 min-h-0"}>
+              <div className={localEditPath ? 'invisible h-full' : 'h-full'} inert={localEditPath !== null}>
+                <TabsShell />
+              </div>
+              {localEditPath && (
+                <EzEdit key={localEditPath} connectionId={null} localCwd={null}
+                  initialPath={localEditPath} visible onClose={() => {
+                    setLocalEditPath(null);
+                    localFilesToggle.current?.focus();
+                  }} />
+              )}
+            </div>
           </div>
         </div>
       </div>

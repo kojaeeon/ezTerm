@@ -435,6 +435,92 @@ pub async fn sftp_rename(
 }
 
 #[tauri::command]
+pub async fn sftp_duplicate(
+    state: State<'_, AppState>,
+    connection_id: u64,
+    source: String,
+    name: String,
+) -> Result<()> {
+    super::require_unlocked(&state).await?;
+    let source = crate::sftp::normalise_remote_path(&source)?;
+    let destination = duplicate_destination(&source, &name)?;
+    let browser = require_browser(&state, connection_id).await?;
+    match &*browser {
+        FileBrowser::Sftp(handle) => {
+            handle
+                .with_session(async move |s: &mut russh_sftp::client::SftpSession| {
+                    duplicate_remote(s, &source, &destination).await
+                })
+                .await
+        }
+        FileBrowser::Wsl(_) => Err(AppError::Validation(
+            "File duplication here requires an SSH/SFTP tab".into(),
+        )),
+    }
+}
+
+fn duplicate_destination(source: &str, name: &str) -> Result<String> {
+    if name.trim().is_empty()
+        || matches!(name, "." | "..")
+        || name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return Err(AppError::Validation("Enter a file name, not a path".into()));
+    }
+    let (parent, leaf) = source.rsplit_once('/').ok_or(AppError::PathTraversal)?;
+    if leaf.is_empty() || leaf == name {
+        return Err(AppError::Validation("Choose a different file name".into()));
+    }
+    Ok(format!("{parent}/{name}"))
+}
+
+async fn duplicate_remote(
+    s: &russh_sftp::client::SftpSession,
+    source: &str,
+    destination: &str,
+) -> Result<()> {
+    use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
+    use tokio::io::AsyncWriteExt;
+
+    fn sftp_error(error: russh_sftp::client::error::Error) -> AppError {
+        AppError::Sftp(error.to_string())
+    }
+    let attrs = s.symlink_metadata(source).await.map_err(sftp_error)?;
+    if attrs.file_type() != FileType::File {
+        return Err(AppError::Validation(
+            "Only regular files can be duplicated".into(),
+        ));
+    }
+    let mut input = s.open(source).await.map_err(sftp_error)?;
+    // CREATE + EXCLUDE reserves the name atomically on the server. A
+    // preliminary existence check alone could overwrite a racing writer.
+    let mut output = s
+        .open_with_flags_and_attributes(
+            destination,
+            OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
+            FileAttributes {
+                permissions: Some(0o600),
+                ..FileAttributes::empty()
+            },
+        )
+        .await
+        .map_err(sftp_error)?;
+    let copied = tokio::io::copy(&mut input, &mut output).await;
+    let closed = output.shutdown().await;
+    drop(output);
+    if let Err(error) = copied.and(closed) {
+        return match s.remove_file(destination).await {
+            Ok(()) => Err(AppError::Sftp(format!("Copy failed: {error}"))),
+            Err(cleanup) => Err(AppError::Sftp(format!(
+                "Copy failed: {error}. Could not remove partial copy {destination}: {cleanup}"
+            ))),
+        };
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn sftp_chmod(
     state: State<'_, AppState>,
     connection_id: u64,
@@ -785,7 +871,60 @@ mod link_tests {
 /// installed; GitHub's Ubuntu runners ship it.
 #[cfg(all(test, unix))]
 mod sftp_server_tests {
-    use super::list_sftp_dir;
+    use super::{duplicate_destination, duplicate_remote, list_sftp_dir};
+
+    #[test]
+    fn duplicate_destination_accepts_only_a_different_leaf_name() {
+        assert_eq!(
+            duplicate_destination("/a.sql", "한글.sql").unwrap(),
+            "/한글.sql"
+        );
+        for invalid in ["", ".", "..", "a.sql", "../x", "dir/x", "dir\\x"] {
+            assert!(
+                duplicate_destination("/work/a.sql", invalid).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn duplicates_binary_over_real_sftp_without_overwriting() {
+        let Some(bin) = crate::sftp::test_server() else {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "OpenSSH sftp-server missing"
+            );
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("원본.bin");
+        let target = dir.path().join("원본 - 복사본.bin");
+        let data: Vec<u8> = (0..=255).cycle().take(256 * 1024).collect();
+        std::fs::write(&original, &data).unwrap();
+        std::os::unix::fs::symlink(&original, dir.path().join("link")).unwrap();
+
+        let mut child = tokio::process::Command::new(bin)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let io = tokio::io::join(child.stdout.take().unwrap(), child.stdin.take().unwrap());
+        let s = russh_sftp::client::SftpSession::new(io).await.unwrap();
+        let from = original.to_str().unwrap();
+        let to = target.to_str().unwrap();
+        duplicate_remote(&s, from, to).await.unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), data);
+        std::fs::write(&target, b"keep").unwrap();
+        assert!(duplicate_remote(&s, from, to).await.is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert_eq!(std::fs::read(&original).unwrap(), data);
+        assert!(
+            duplicate_remote(&s, dir.path().join("link").to_str().unwrap(), to)
+                .await
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn lists_and_resolves_symlinks_over_real_sftp() {

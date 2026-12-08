@@ -18,7 +18,10 @@ import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn }
 import { FileSortButton } from './file-sort-button';
 import { FileModifiedText, FileNameText, useFileListNow } from './file-list-text';
 
+import { duplicateName } from '@/lib/file-duplicate';
+
 const PATH_KEY = 'ezterm.localFilesPath';
+const WIDTH_KEY = 'ezterm.localFilesWidth';
 const isArchive = (entry: LocalEntry) => !entry.is_dir && /\.(7z|zip|jar|war|ear)$/i.test(entry.name);
 
 function sizeLabel(size: number): string {
@@ -28,7 +31,7 @@ function sizeLabel(size: number): string {
   return `${(size / 1024 ** 3).toFixed(1)} GB`;
 }
 
-export function LocalFilesPane({ onClose }: { onClose: () => void }) {
+export function LocalFilesPane({ onClose, onEdit }: { onClose: () => void; onEdit: (path: string) => void }) {
   const now = useFileListNow();
   const [sort, setSort] = useState(DEFAULT_FILE_SORT);
   const onSort = (column: FileSortColumn) => setSort((current) => nextFileSort(current, column));
@@ -40,7 +43,14 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [width, setWidth] = useState(360);
+  const [width, setWidth] = useState(() => {
+    try {
+      const value = Number(localStorage.getItem(WIDTH_KEY));
+      if (value >= 260 && value <= 640) return value;
+    } catch { /* storage unavailable */ }
+    return 360;
+  });
+  const [duplicate, setDuplicate] = useState<LocalEntry | null>(null);
   const [history, setHistory] = useState<{ paths: string[]; index: number }>({ paths: [], index: -1 });
   const sequence = useRef(0);
   const dragCancel = useRef<(() => void) | undefined>(undefined);
@@ -282,9 +292,15 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
       <footer className="border-t border-border p-2 text-xs text-muted shrink-0 break-words" aria-live="polite">
         {selectedEntry ? <><span className="text-fg">{selectedEntry.name}</span><br />{selectedEntry.is_dir ? 'Folder' : sizeLabel(selectedEntry.size)}{selectedEntry.modified != null && ` · ${formatFileModified(selectedEntry.modified)}`}</> : `${entries.length} items · Double-click a folder to open`}
       </footer>
-      <ResizeHandle width={width} min={260} max={640} defaultWidth={360} onChange={setWidth} label="Resize local files" />
+      <ResizeHandle width={width} min={260} max={640} defaultWidth={360} onChange={setWidth}
+        onChangeEnd={(value) => { try { localStorage.setItem(WIDTH_KEY, String(value)); } catch { /* storage unavailable */ } }}
+        label="Resize local files" />
       {contextMenu && <ContextMenu x={contextMenu.x} y={contextMenu.y} onClose={() => setContextMenu(null)} items={[
         { label: contextMenu.entry.is_dir ? '폴더 열기' : '열기 / 실행', onClick: () => { void openEntry(contextMenu.entry); } },
+        ...(!contextMenu.entry.is_dir ? [
+          { label: 'ezedit로 열기', onClick: () => onEdit(contextMenu.entry.path) },
+          { label: '파일 복제…', onClick: () => setDuplicate(contextMenu.entry) },
+        ] : []),
         ...(isArchive(contextMenu.entry) ? [{ label: '압축 풀기…', onClick: () => { void promptExtract(contextMenu.entry); } }] : []),
         { label: '파일 탐색기 열기', onClick: () => { void api.localFilesExplorer(contextMenu.entry.path).catch((e) => toast.danger('탐색기 열기 실패', errMessage(e))); } },
         { separator: true },
@@ -293,6 +309,14 @@ export function LocalFilesPane({ onClose }: { onClose: () => void }) {
         ...(contextMenu.entry.is_dir ? [{ separator: true }, ...folderMenu(contextMenu.entry.path).slice(1)] : []),
       ]} />}
       {popupMenu && <ContextMenu x={popupMenu.x} y={popupMenu.y} items={popupMenu.items} onClose={() => setPopupMenu(null)} />}
+      {duplicate && <PromptDialog title={`파일 복제: ${duplicate.name}`} label="새 파일 이름"
+        initialValue={duplicateName(duplicate.name)} confirmText="복제" cancelText="취소"
+        onCancel={() => setDuplicate(null)} onConfirm={async (name) => {
+          await api.localFilesDuplicate(duplicate.path, name);
+          setDuplicate(null);
+          window.dispatchEvent(new Event('ezterm:local-files-changed'));
+          toast.success('파일 복제 완료', name);
+        }} />}
       {archive && <PromptDialog
         title={`압축 풀기 · ${archive.entry.name}`}
         label="해제 위치 (새 폴더)"

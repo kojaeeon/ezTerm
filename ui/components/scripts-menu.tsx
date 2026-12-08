@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent }
 import { ChevronDown, ScrollText } from 'lucide-react';
 import { useTabs, type Tab } from '@/lib/tabs-store';
 import { toast } from '@/lib/toast';
+import { useSettings } from '@/lib/settings';
 import { errMessage } from '@/lib/tauri';
 import {
   SCRIPT_STORAGE_KEY, captureScriptShortcut, readScripts, scriptCommandError, scriptShortcutError,
@@ -166,7 +167,10 @@ function ScriptEditor({ initial, scripts, canRun, selection, onSave, onClose }: 
   const [capturing, setCapturing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const shortcutError = scriptShortcutError(script, scripts);
+  const localFilesShortcut = useSettings((s) => s.settings['keymap.localFiles']);
+  const shortcutError = scriptShortcutError(script, scripts)
+    || (script.shortcut && script.shortcut === localFilesShortcut && script.shortcut !== initial.shortcut
+      ? 'This shortcut is assigned to Local files in Settings → 키맵.' : '');
   const commandError = scriptCommandError(script.command);
 
   function capture(event: ReactKeyboardEvent<HTMLButtonElement>) {

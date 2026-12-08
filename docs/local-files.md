@@ -78,3 +78,18 @@ and decode transparent PNGs for a folder, a Unicode-named text file, and an EXE.
 A browser fixture with a mocked filesystem verifies bookmarking, renaming,
 home navigation, persisted state after reload, and context-menu layout.
 The fixture is removed before release builds and is not part of the application.
+
+## 파일 복제와 로컬 ezedit
+
+- **로컬 파일 / SSH SFTP:** 일반 파일을 우클릭해 **파일 복제…**를 선택합니다.
+  같은 폴더에서 기본 이름(예: query - 복사본.sql)을 바꿀 수 있습니다.
+  원본이나 같은 이름의 파일은 덮어쓰지 않습니다. SSH에서는 파일 내용만 복제하며
+  소유권·권한은 복제하지 않습니다. 폴더, 심볼릭 링크, WSL 파일 창은 제외됩니다.
+- **로컬 파일:** **ezedit로 열기**를 선택하면 오른쪽 작업 영역에 Helix가 열립니다.
+  쉘을 먼저 열 필요가 없습니다. 기존 터미널 연결은 유지됩니다.
+  목록과 편집기 사이 경계선을 끌어 넓이를 변경할 수 있습니다.
+  **:wq**로 저장 후 터미널로 돌아갑니다. **:q**는 미저장 변경이 있으면 종료하지 않으며,
+  변경을 버리려면 **:q!**를 사용합니다.
+- **설정 → 키맵:** 기본 **Ctrl+Shift+L**로 로컬 파일 목록만 열거나 닫습니다.
+  목록을 숨겨도 편집기는 계속 열려 있습니다. 스크립트에 같은 키가 이미 지정돼 있다면
+  기존 스크립트 키를 보존하고, 키맵에서 다른 조합을 선택할 수 있습니다.

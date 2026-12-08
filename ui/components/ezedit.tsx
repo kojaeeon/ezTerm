@@ -11,7 +11,7 @@ import { toast } from '@/lib/toast';
 import { createTerminal, type TerminalBundle } from '@/lib/xterm';
 
 export function EzEdit({ connectionId, localCwd, remoteCwd, initialPath, visible, onClose }: {
-  connectionId: number;
+  connectionId: number | null;
   localCwd?: string | null;
   remoteCwd?: string | null;
   initialPath?: string;
@@ -113,7 +113,8 @@ export function EzEdit({ connectionId, localCwd, remoteCwd, initialPath, visible
 
       const size: [number, number] = [terminal.cols, terminal.rows];
       const editing = localCwd === undefined
-        ? api.ezedit(connectionId, path, encoding, size, processReady, output.channel)
+        ? (connectionId === null ? Promise.reject(new Error('SSH connection is unavailable'))
+          : api.ezedit(connectionId, path, encoding, size, processReady, output.channel))
         : api.ezeditLocal(connectionId, path, localCwd, encoding, size, processReady, output.channel);
       void editing
         .then((result) => {
@@ -125,7 +126,10 @@ export function EzEdit({ connectionId, localCwd, remoteCwd, initialPath, visible
             return;
           }
           if (result.saved) toast.success(localCwd === undefined ? 'Remote file saved' : 'Local file saved', path);
-          if (active) onCloseRef.current();
+          if (active) {
+            if (isLocal) window.dispatchEvent(new Event('ezterm:local-files-changed'));
+            onCloseRef.current();
+          }
         })
         .catch((cause: unknown) => {
           const message = errMessage(cause);
@@ -144,7 +148,7 @@ export function EzEdit({ connectionId, localCwd, remoteCwd, initialPath, visible
       if (editorId !== null) void api.localDisconnect(editorId).catch(() => {});
       cleanup?.();
     };
-  }, [connectionId, localCwd, path, encoding]);
+  }, [connectionId, localCwd, path, encoding, isLocal]);
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -211,10 +215,10 @@ export function EzEdit({ connectionId, localCwd, remoteCwd, initialPath, visible
           </div>
         </form>
       ) : (
-        <div className="flex h-full w-full flex-col bg-bg">
+        <div className="flex h-full w-full min-w-0 flex-col bg-bg" aria-label={connectionId === null ? '로컬 ezedit' : undefined}>
           <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-1 text-xs">
             <span className="min-w-0 truncate font-mono" title={path}>Helix · {path}{encoding && ' · ISO-8859-1'}</span>
-            <span className="shrink-0 text-muted">{ready ? ':wq to save and close · :q! to discard unsaved edits' : 'Opening file…'}</span>
+            <span className="min-w-0 truncate text-right text-muted">{ready ? ':wq to save and close · :q! to discard unsaved edits' : 'Opening file…'}</span>
           </div>
           <div ref={mount} className="min-h-0 flex-1 p-1" />
         </div>
