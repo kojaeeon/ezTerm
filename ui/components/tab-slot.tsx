@@ -1,10 +1,12 @@
 'use client';
 import dynamic from 'next/dynamic';
-import { useRef, type CSSProperties, type RefObject } from 'react';
+import { useContext, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { useTabs, type Tab, type ViewMode } from '@/lib/tabs-store';
 import { CascadeChrome } from './cascade-chrome';
 import { SftpPane } from './sftp-pane';
 import { ForwardsPane } from './forwards-pane';
+import { FileCompareContext } from './file-compare-context';
+import { FileComparePane } from './file-compare-pane';
 
 const TerminalView = dynamic(
   () => import('./terminal').then((m) => m.TerminalView),
@@ -40,6 +42,9 @@ export function TabSlot({
   cascadeAreaRef, cascadeAreaW, cascadeAreaH,
   dragging, setDragging,
 }: Props) {
+  const { baseline, openLocalEditor } = useContext(FileCompareContext);
+  const [comparison, setComparison] = useState<{ connectionId: number; localPath: string; remotePath: string; sequence: number } | null>(null);
+  const compareSequence = useRef(0);
   const setActive    = useTabs((s) => s.setActive);
   const bringToFront = useTabs((s) => s.bringToFront);
   const openRemoteEditor = useRef<((connectionId: number, path: string) => void) | null>(null);
@@ -160,6 +165,22 @@ export function TabSlot({
   // in flight. Only matters in cascade mode; in other modes `dragging` is
   // always false so this is a no-op.
   const hostPointerEvents = dragging && kind === 'cascade' ? 'none' : 'auto';
+  const currentComparison = comparison && tab.connectionId === comparison.connectionId && tab.status === 'connected' ? comparison : null;
+  const visibleComparison = kind === 'tabs' ? currentComparison : null;
+
+  function openCompare(connectionId: number, remotePath: string) {
+    const state = useTabs.getState();
+    const latest = state.tabs.find((item) => item.tabId === tab.tabId);
+    if (state.viewMode !== 'tabs' || state.activeId !== tab.tabId || !baseline ||
+        latest?.session.session_kind !== 'ssh' || latest.connectionId !== connectionId || latest.status !== 'connected') return;
+    setComparison({ connectionId, localPath: baseline.path, remotePath, sequence: ++compareSequence.current });
+  }
+
+  function editRemote(connectionId: number, path: string) {
+    setComparison(null);
+    openRemoteEditor.current?.(connectionId, path);
+  }
+
 
   // Note: tab.session.name / .username / .host are user-controlled (typed
   // at session creation). Safe to interpolate into aria-label / title here
@@ -194,7 +215,10 @@ export function TabSlot({
           style={{ display: sftpVisible ? 'flex' : 'none' }}
         >
           <SftpPane tab={tab} isVisible={sftpVisible}
-            onEzEdit={(connectionId, path) => openRemoteEditor.current?.(connectionId, path)} />
+            compareBaseline={baseline?.path ?? null}
+            comparisonPath={visibleComparison?.remotePath ?? null}
+            onCompare={openCompare}
+            onEzEdit={editRemote} />
         </div>
       )}
       {forwardsMounted && (
@@ -210,7 +234,16 @@ export function TabSlot({
         className="bg-bg"
         style={{ ...hostStyle, pointerEvents: hostPointerEvents }}
       >
-        <TerminalView tab={tab} visible={kind !== 'hidden'} openRemoteEditor={openRemoteEditor} />
+        <div className={visibleComparison ? 'invisible h-full' : 'h-full'} inert={visibleComparison !== null}>
+          <TerminalView tab={tab} visible={kind !== 'hidden' && visibleComparison === null} openRemoteEditor={openRemoteEditor} />
+        </div>
+        {currentComparison && <div style={{ display: visibleComparison ? 'contents' : 'none' }}>
+          <FileComparePane key={currentComparison.sequence}
+            connectionId={currentComparison.connectionId} localPath={currentComparison.localPath} remotePath={currentComparison.remotePath}
+            onClose={() => setComparison(null)}
+            onLocalEdit={() => { setComparison(null); openLocalEditor(currentComparison.localPath); }}
+            onRemoteEdit={() => editRemote(currentComparison.connectionId, currentComparison.remotePath)} />
+        </div>}
       </div>
     </div>
   );

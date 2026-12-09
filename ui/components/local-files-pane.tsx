@@ -12,6 +12,7 @@ import { toast } from '@/lib/toast';
 import { ContextMenu, type MenuItem } from './context-menu';
 import { PromptDialog } from './prompt-dialog';
 import { LocalFileIcon } from './local-file-icon';
+import type { CompareBaseline } from './file-compare-context';
 import { FILE_BROWSER_PREFS_KEY, folderKey, readFileBrowserPrefs, type FileBrowserPrefs, type FavoriteFolder } from '@/lib/file-browser-prefs';
 
 import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn } from '@/lib/file-sort';
@@ -31,7 +32,12 @@ function sizeLabel(size: number): string {
   return `${(size / 1024 ** 3).toFixed(1)} GB`;
 }
 
-export function LocalFilesPane({ onClose, onEdit }: { onClose: () => void; onEdit: (path: string) => void }) {
+export function LocalFilesPane({ onClose, onEdit, compareBaseline, onCompareBaseline }: {
+  onClose: () => void;
+  onEdit: (path: string) => void;
+  compareBaseline?: string;
+  onCompareBaseline: (target: CompareBaseline) => void;
+}) {
   const now = useFileListNow();
   const [sort, setSort] = useState(DEFAULT_FILE_SORT);
   const onSort = (column: FileSortColumn) => setSort((current) => nextFileSort(current, column));
@@ -278,6 +284,7 @@ export function LocalFilesPane({ onClose, onEdit }: { onClose: () => void; onEdi
               }} onClick={() => setSelected(entry.path)} onDoubleClick={() => { void openEntry(entry); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void openEntry(entry); } }}>
                 <LocalFileIcon entry={entry} />
                 <span className="truncate"><FileNameText name={entry.name} colorExtension={!entry.is_dir} /></span>
+                {entry.path === compareBaseline && <span className="shrink-0 rounded bg-accent/10 px-1 text-xs text-accent">비교 기준</span>}
               </button></td>
               <td className="px-2 py-1 text-muted text-right whitespace-nowrap">{entry.is_dir ? '—' : sizeLabel(entry.size)}</td>
               <td className="px-2 py-1 text-muted font-mono tabular-nums whitespace-nowrap">
@@ -301,6 +308,10 @@ export function LocalFilesPane({ onClose, onEdit }: { onClose: () => void; onEdi
           { label: 'ezedit로 열기', onClick: () => onEdit(contextMenu.entry.path) },
           { label: '파일 복제…', onClick: () => setDuplicate(contextMenu.entry) },
         ] : []),
+        ...(contextMenu.entry.is_regular_file ? [{
+          label: '비교 기준으로 지정',
+          onClick: () => onCompareBaseline({ path: contextMenu.entry.path, name: contextMenu.entry.name }),
+        }] : []),
         ...(isArchive(contextMenu.entry) ? [{ label: '압축 풀기…', onClick: () => { void promptExtract(contextMenu.entry); } }] : []),
         { label: '파일 탐색기 열기', onClick: () => { void api.localFilesExplorer(contextMenu.entry.path).catch((e) => toast.danger('탐색기 열기 실패', errMessage(e))); } },
         { separator: true },

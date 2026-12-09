@@ -12,6 +12,7 @@ pub struct LocalEntry {
     name: String,
     path: String,
     is_dir: bool,
+    is_regular_file: bool,
     size: u64,
     modified: Option<u64>,
     hidden: bool,
@@ -62,10 +63,15 @@ fn list_directory(path: &str) -> Result<LocalListing> {
                 use std::os::windows::fs::MetadataExt;
                 m.file_attributes() & 2 != 0
             });
+        // Do not offer comparisons for symlinks, reparse points or special files.
+        let is_regular_file = item
+            .metadata()
+            .is_ok_and(|m| crate::comparison_read::local_regular(&m));
         entries.push(LocalEntry {
             name,
             path: display_path(&item.path()),
             is_dir: metadata.as_ref().is_some_and(|m| m.is_dir()),
+            is_regular_file,
             size: metadata.as_ref().map_or(0, |m| m.len()),
             modified: metadata
                 .and_then(|m| m.modified().ok())

@@ -22,6 +22,14 @@ on those platforms.
 
 **Licence:** GNU General Public License, version 3 — see [LICENSE](LICENSE).
 
+## Compare a local file with an SFTP file
+
+Choose **비교 기준으로 지정** on a regular local UTF-8 file, then
+**기준 파일과 비교** on the target file in a connected SSH SFTP pane.
+The read-only comparison opens in the work area, with line- and
+word-level highlighting and navigation between changes. See the
+[comparison guide](docs/local-files.md#로컬--ssh-sftp-파일-비교).
+
 ## Edit a file with Helix
 
 In a connected SSH tab, press **Ctrl+Shift+E** or choose **ezedit…** from

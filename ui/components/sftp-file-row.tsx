@@ -24,6 +24,7 @@ interface Props {
    *  up — see `sftpGridTemplate` in sftp-pane. */
   template: string;
   selected?: boolean;
+  comparisonTarget?: boolean;
   onOpen:    (e: SftpEntry) => void;
   onContext: (e: SftpEntry, cx: number, cy: number) => void;
   /** Drop handler when this row is a folder. The caller routes the OS
@@ -56,7 +57,7 @@ function formatMode(mode: number): string {
 }
 
 export function SftpFileRow({
-  entry, now, template, selected, onOpen, onContext, onFolderDrop, onSelectMouseDown,
+  entry, now, template, selected, comparisonTarget, onOpen, onContext, onFolderDrop, onSelectMouseDown,
 }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
@@ -111,6 +112,7 @@ export function SftpFileRow({
         <span className={`truncate min-w-0 ${kind === 'broken-link' ? 'text-muted line-through' : ''}`}>
           <FileNameText name={entry.name} colorExtension={kind === 'file' || kind === 'file-link'} />
         </span>
+        {comparisonTarget && <span className="shrink-0 rounded bg-accent/10 px-1 text-xs text-accent">비교 대상</span>}
         {entry.is_symlink && entry.link_target && (
           // Capped at half the cell so a long target never hides the name.
           <span className="truncate text-muted max-w-[50%] shrink-0">→ {displayTarget(entry.link_target)}</span>

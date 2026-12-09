@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Channel } from '@tauri-apps/api/core';
+import type { CompareResult } from './file-compare';
 import type {
   Folder, Session, SessionInput, CredentialMeta, CredentialDetail, CredentialKind, VaultStatus,
   AppErrorPayload, ConnectResult, KnownHost, SftpEntry, TransferTicket, EnvPair,
@@ -43,6 +44,7 @@ export interface LocalEntry {
   name: string;
   path: string;
   is_dir: boolean;
+  is_regular_file: boolean;
   size: number;
   modified: number | null;
   hidden: boolean;
@@ -54,6 +56,8 @@ export interface LocalListing {
 }
 
 export const api = {
+  fileCompare: (connectionId: number, localPath: string, remotePath: string, ignoreLineEndings = true) =>
+    invoke<CompareResult>('file_compare', { connectionId, localPath, remotePath, ignoreLineEndings }),
   terminalSaveLog: (path: string, content: string) =>
     invoke<void>('terminal_save_log', { path, content }),
   localFilesExplorer: (path: string) => invoke<void>('local_files_explorer', { path }),

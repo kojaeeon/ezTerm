@@ -1,6 +1,7 @@
 pub mod backup;
 pub mod credentials;
 pub mod ezedit;
+pub mod file_compare;
 pub mod files;
 pub mod folders;
 pub mod forwards;

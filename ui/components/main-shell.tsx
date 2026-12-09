@@ -4,6 +4,7 @@ import { HardDrive, PanelLeftOpen } from 'lucide-react';
 import { ScriptsMenu } from './scripts-menu';
 import { LocalFilesPane } from './local-files-pane';
 import { EzEdit } from './ezedit';
+import { FileCompareContext, type CompareBaseline } from './file-compare-context';
 import { localFilesShortcutProblem, storedLocalScripts } from '@/lib/local-files-keymap';
 import { captureScriptShortcut } from '@/lib/terminal-scripts';
 import { api } from '@/lib/tauri';
@@ -41,6 +42,7 @@ const SIDEBAR_DEFAULT = 240;
 export function MainShell({ onLock }: { onLock: () => void }) {
   const [localFilesOpen, setLocalFilesOpen] = useState(false);
   const [localEditPath, setLocalEditPath] = useState<string | null>(null);
+  const [baseline, setBaseline] = useState<CompareBaseline | null>(null);
   const localFilesToggle = useRef<HTMLButtonElement>(null);
   const localFilesShortcut = useSettings((s) => s.settings['keymap.localFiles']);
 
@@ -298,12 +300,19 @@ export function MainShell({ onLock }: { onLock: () => void }) {
               <HardDrive size={13} />Local files
             </button>
             <ScriptsMenu />
+            {baseline && <div className="min-w-0 flex items-center gap-1 ml-2 text-xs" aria-label="비교 기준 파일">
+              <span className="truncate rounded bg-accent/10 px-1.5 py-1 text-accent" title={baseline.path}>비교 기준 · {baseline.name}</span>
+              <button type="button" className="shrink-0 rounded px-1.5 py-1 text-muted hover:bg-surface2 focus-ring"
+                onClick={() => setBaseline(null)} aria-label="비교 기준 지우기">×</button>
+            </div>}
           </div>
           <div className="flex flex-1 min-w-0 min-h-0">
-            {localFilesOpen && <LocalFilesPane onClose={() => setLocalFilesOpen(false)} onEdit={openLocalEditor} />}
+            {localFilesOpen && <LocalFilesPane onClose={() => setLocalFilesOpen(false)} onEdit={openLocalEditor} compareBaseline={baseline?.path} onCompareBaseline={setBaseline} />}
             <div className={localEditPath ? "relative isolate flex-1 min-w-0 min-h-0" : "flex-1 min-w-0 min-h-0"}>
               <div className={localEditPath ? 'invisible h-full' : 'h-full'} inert={localEditPath !== null}>
-                <TabsShell />
+                <FileCompareContext.Provider value={{ baseline, openLocalEditor }}>
+                  <TabsShell />
+                </FileCompareContext.Provider>
               </div>
               {localEditPath && (
                 <EzEdit key={localEditPath} connectionId={null} localCwd={null}

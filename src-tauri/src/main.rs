@@ -3,6 +3,8 @@
 mod archive;
 mod backup;
 mod commands;
+mod comparison;
+mod comparison_read;
 mod db;
 mod error;
 mod import;
@@ -103,6 +105,7 @@ async fn main() {
             commands::ezedit::ezedit_local,
             commands::sftp::sftp_open,
             commands::sftp::sftp_list,
+            commands::file_compare::file_compare,
             commands::sftp::sftp_mkdir,
             commands::sftp::sftp_rmdir,
             commands::sftp::sftp_remove,

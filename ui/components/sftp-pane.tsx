@@ -132,10 +132,13 @@ function sftpColumnsMinWidth(c: SftpColumns): number {
   return c.name + c.size + FILE_MODIFIED_COL_W + SFTP_MODE_COL_W + 3 * ROW_GAP_PX + 2 * ROW_PAD_PX;
 }
 
-export function SftpPane({ tab, isVisible = true, onEzEdit }: {
+export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onCompare, comparisonPath }: {
   tab: Tab;
   isVisible?: boolean;
   onEzEdit: (connectionId: number, path: string) => void;
+  compareBaseline: string | null;
+  onCompare: (connectionId: number, path: string) => void;
+  comparisonPath: string | null;
 }) {
   const now = useFileListNow(isVisible);
   const [entries, setEntries] = useState<SftpEntry[]>([]);
@@ -326,6 +329,13 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
         label: 'ezedit',
         disabled: !opened || tab.status !== 'connected',
         onClick: () => onEzEdit(cid, e.full_path),
+      });
+    }
+    if (isVisible && tab.session.session_kind === 'ssh' && !e.is_dir && !e.is_symlink && !e.is_special && paths.length === 1) {
+      items.push({
+        label: '기준 파일과 비교',
+        disabled: !compareBaseline || !opened || tab.status !== 'connected',
+        onClick: () => onCompare(cid, e.full_path),
       });
     }
     // If the right-clicked file is part of an active multi-selection,
@@ -823,6 +833,7 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
           )}
           {sortedEntries.map((e) => (
             <SftpFileRow
+              comparisonTarget={e.full_path === comparisonPath}
               key={e.full_path}
               entry={e}
               now={now}
@@ -850,7 +861,7 @@ export function SftpPane({ tab, isVisible = true, onEzEdit }: {
         </div>
       )}
 
-      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {isVisible && menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
 
       {prompt?.kind === 'mkdir' && (
         <PromptDialog
