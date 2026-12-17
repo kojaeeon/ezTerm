@@ -7,6 +7,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { api, errMessage, type LocalListing, type LocalEntry } from '@/lib/tauri';
 import { ResizeHandle } from './resize-handle';
 import { beginPointerDrag } from '@/lib/pointer-drag';
+import { dispatchPaneFileDrop } from '@/lib/pane-file-drag';
 import { LOCAL_FILE_DROP, type LocalFileDrop } from '@/lib/local-file-drop';
 import { toast } from '@/lib/toast';
 import { ContextMenu, type MenuItem } from './context-menu';
@@ -351,7 +352,7 @@ export function LocalFilesPane({ onClose, onEdit, compareBaseline, onCompareBase
         <label className="flex items-center gap-1 text-xs whitespace-nowrap"><input type="checkbox" checked={hidden} onChange={(e) => setHidden(e.target.checked)} />Hidden</label>
       </div>
       {error && <p role="alert" className="mx-2 mb-2 p-2 text-xs break-words text-danger border border-danger/50 rounded">{error}</p>}
-      <div ref={fileListRef} tabIndex={0} aria-label="Local file list" className="min-h-0 flex-1 overflow-auto focus-ring" aria-busy={busy || pasting}
+      <div ref={fileListRef} tabIndex={0} aria-label="Local file list" data-local-drop-dir={busy ? undefined : listing?.path} className="min-h-0 flex-1 overflow-auto focus-ring data-[pane-drop-hover=true]:ring-2 data-[pane-drop-hover=true]:ring-inset data-[pane-drop-hover=true]:ring-accent" aria-busy={busy || pasting}
         onMouseDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) fileListRef.current?.focus(); }}>
         <table className="w-full text-xs border-collapse" style={{ minWidth: 140 + 80 + FILE_MODIFIED_COL_W }}>
           <thead className="sticky top-0 bg-surface2 text-muted text-left"><tr>
@@ -360,7 +361,7 @@ export function LocalFilesPane({ onClose, onEdit, compareBaseline, onCompareBase
             <th aria-sort={sort.column === 'modified' ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'} className="px-2 py-1 font-normal whitespace-nowrap" style={{ minWidth: FILE_MODIFIED_COL_W }}><FileSortButton column="modified" sort={sort} onSort={onSort}>수정일시</FileSortButton></th>
           </tr></thead>
           <tbody>{entries.map((entry) => (
-            <tr key={entry.path} aria-selected={selection.has(entry.path)} className={selection.has(entry.path) ? 'bg-accent/15' : 'hover:bg-surface2'} onContextMenu={(event) => {
+            <tr key={entry.path} data-local-drop-dir={entry.is_dir && !busy ? entry.path : undefined} aria-selected={selection.has(entry.path)} className={`data-[pane-drop-hover=true]:bg-accent/25 ${selection.has(entry.path) ? 'bg-accent/15' : 'hover:bg-surface2'}`} onContextMenu={(event) => {
               event.preventDefault();
               setPopupMenu(null);
               if (!selection.has(entry.path)) selectEntry(entry);
@@ -370,25 +371,43 @@ export function LocalFilesPane({ onClose, onEdit, compareBaseline, onCompareBase
                 if (entry.is_dir || event.ctrlKey || event.metaKey || event.shiftKey) return;
                 dragCancel.current?.();
                 let hovered: HTMLElement | null = null;
-                const targetAt = (x: number, y: number) => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-local-copy-tab]') ?? null;
+                const files = (selection.has(entry.path) ? visibleSelection : [entry])
+                  .filter((item) => item.is_regular_file).map(({ path, name }) => ({ path, name }));
+                const targetAt = (x: number, y: number) => document.elementFromPoint(x, y);
                 dragCancel.current = beginPointerDrag(event, {
                   allowButton: true,
-                  onDragStart: () => { selectEntry(entry); setDraggingFile(entry.name); },
+                  onDragStart: () => {
+                    if (!selection.has(entry.path)) selectEntry(entry);
+                    setDraggingFile(files.length > 1 ? `${files.length}개 파일` : entry.name);
+                  },
                   onDragMove: (x, y) => {
-                    const target = targetAt(x, y);
-                    if (target !== hovered) {
-                      if (hovered) delete hovered.dataset.localCopyHover;
-                      hovered = target;
-                      if (hovered) hovered.dataset.localCopyHover = 'true';
-                    }
+                    const hit = targetAt(x, y);
+                    const target = hit?.closest<HTMLElement>('[data-local-copy-tab]')
+                      ?? (files.length ? hit?.closest<HTMLElement>('[data-sftp-drop-dir]') : null) ?? null;
+                    if (hovered === target) return;
+                    if (hovered) { delete hovered.dataset.localCopyHover; delete hovered.dataset.paneDropHover; }
+                    hovered = target;
+                    if (hovered?.dataset.localCopyTab) hovered.dataset.localCopyHover = 'true';
+                    else if (hovered) hovered.dataset.paneDropHover = 'true';
                   },
                   onDrop: (x, y) => {
                     const target = targetAt(x, y);
-                    const tabId = target?.dataset.localCopyTab;
-                    if (tabId) window.dispatchEvent(new CustomEvent<LocalFileDrop>(LOCAL_FILE_DROP, { detail: { tabId, source: entry.path } }));
-                    else toast.info('Copy file', 'Drop the file onto a connected local PowerShell or CMD terminal.');
+                    const tabId = target?.closest<HTMLElement>('[data-local-copy-tab]')?.dataset.localCopyTab;
+                    if (tabId) {
+                      window.dispatchEvent(new CustomEvent<LocalFileDrop>(LOCAL_FILE_DROP, { detail: { tabId, source: entry.path } }));
+                      return;
+                    }
+                    const destination = target?.closest<HTMLElement>('[data-sftp-drop-dir]');
+                    const directory = destination?.dataset.sftpDropDir;
+                    const connectionId = destination?.closest<HTMLElement>('[data-sftp-drop-connection]')?.dataset.sftpDropConnection;
+                    if (directory && connectionId && files.length) {
+                      dispatchPaneFileDrop({ connectionId: Number(connectionId), direction: 'upload', directory, files });
+                    }
                   },
-                  onEnd: () => { if (hovered) delete hovered.dataset.localCopyHover; setDraggingFile(null); },
+                  onEnd: () => {
+                    if (hovered) { delete hovered.dataset.localCopyHover; delete hovered.dataset.paneDropHover; }
+                    setDraggingFile(null);
+                  },
                 });
               }} onClick={(event) => selectEntry(entry, event)} onDoubleClick={(event) => { if (!event.ctrlKey && !event.shiftKey) void openEntry(entry); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void openEntry(entry); } }}>
                 <LocalFileIcon entry={entry} />
@@ -404,7 +423,7 @@ export function LocalFilesPane({ onClose, onEdit, compareBaseline, onCompareBase
         </table>
         {!busy && listing && entries.length === 0 && <p className="p-4 text-xs text-muted">{filter ? 'No matching files.' : 'This folder is empty.'}</p>}
       </div>
-      {draggingFile && <div className="pointer-events-none absolute inset-x-2 bottom-14 z-50 p-3 rounded bg-surface2 border border-accent text-xs shadow-lg">Copy {draggingFile}<br />Drop onto a local PowerShell or CMD terminal.</div>}
+      {draggingFile && <div className="pointer-events-none absolute inset-x-2 bottom-14 z-50 p-3 rounded bg-surface2 border border-accent text-xs shadow-lg">Copy {draggingFile}<br />SSH SFTP 창으로 놓으면 업로드합니다.</div>}
       <footer className="border-t border-border p-2 text-xs text-muted shrink-0 break-words" aria-live="polite">
         {visibleSelection.length > 1 ? `${visibleSelection.length}개 선택` : selectedEntry && selection.has(selectedEntry.path) ? <><span className="text-fg">{selectedEntry.name}</span><br />{selectedEntry.is_dir ? 'Folder' : sizeLabel(selectedEntry.size)}{selectedEntry.modified != null && ` · ${formatFileModified(selectedEntry.modified)}`}</> : `${entries.length} items · Double-click a folder to open`}
       </footer>

@@ -503,7 +503,7 @@ fn copy_local_to(
     }
 }
 
-fn valid_duplicate_name(name: &str) -> bool {
+pub(super) fn valid_duplicate_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()

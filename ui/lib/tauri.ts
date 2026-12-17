@@ -212,6 +212,8 @@ export const api = {
     invoke<void>('sftp_upload_finish', { uploadId }),
   sftpUploadAbort:  (uploadId: number) =>
     invoke<void>('sftp_upload_abort', { uploadId }),
+  sftpCopyBetweenPanes: (connectionId: number, localPath: string, remotePath: string, upload: boolean) =>
+    invoke<boolean>('sftp_copy_between_panes', { connectionId, localPath, remotePath, upload }),
   sftpDownload: (connectionId: number, remotePath: string, localPath: string) =>
     invoke<TransferTicket>('sftp_download', { connectionId, remotePath, localPath }),
   // Local PTY (WSL / cmd / pwsh)

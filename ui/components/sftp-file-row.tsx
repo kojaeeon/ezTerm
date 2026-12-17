@@ -33,6 +33,8 @@ interface Props {
   onFolderDrop?: (entry: SftpEntry, ev: React.DragEvent) => void;
   /** Selection click. The pane handles modifier keys (Ctrl, Shift) to
    *  compute the new selection set. */
+  dropDirectory?: string;
+  onFilePointerDown?: (entry: SftpEntry, event: React.PointerEvent) => void;
   onSelectMouseDown?: (entry: SftpEntry, ev: React.MouseEvent) => void;
 }
 
@@ -57,7 +59,7 @@ function formatMode(mode: number): string {
 }
 
 export function SftpFileRow({
-  entry, now, template, selected, comparisonTarget, onOpen, onContext, onFolderDrop, onSelectMouseDown,
+  entry, now, template, selected, comparisonTarget, onOpen, onContext, onFolderDrop, onSelectMouseDown, dropDirectory, onFilePointerDown,
 }: Props) {
   const [dragOver, setDragOver] = useState(false);
 
@@ -94,12 +96,14 @@ export function SftpFileRow({
   return (
     <div
       role="row"
+      data-sftp-drop-dir={dropDirectory}
+      onPointerDown={(event) => onFilePointerDown?.(entry, event)}
       onDoubleClick={() => onOpen(entry)}
       onContextMenu={(e) => { e.preventDefault(); onContext(entry, e.clientX, e.clientY); }}
       onMouseDown={handleMouseDown}
       {...folderDnD}
       style={{ gridTemplateColumns: template }}
-      className={`grid gap-2 px-2 h-6 items-center text-xs cursor-default select-none ${
+      className={`grid gap-2 px-2 h-6 items-center text-xs cursor-default select-none data-[pane-drop-hover=true]:bg-accent/25 ${
         dragOver
           ? 'bg-accent/20 ring-1 ring-accent ring-inset'
           : selected

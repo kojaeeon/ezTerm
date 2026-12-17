@@ -3,7 +3,7 @@ import { FILE_MODIFIED_COL_W, remoteFileModified } from '@/lib/file-date';
 import { DEFAULT_FILE_SORT, nextFileSort, sortFileEntries, type FileSortColumn } from '@/lib/file-sort';
 import { FileSortButton } from './file-sort-button';
 import { useFileListNow } from './file-list-text';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Inbox, Loader2, RefreshCw, Upload, UploadCloud } from 'lucide-react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
@@ -18,6 +18,8 @@ import {
   SFTP_COL_MIN, SFTP_COL_MAX, SFTP_COL_DEFAULT, SFTP_MODE_COL_W,
 } from '@/lib/tabs-store';
 import { toast } from '@/lib/toast';
+import { beginPointerDrag } from '@/lib/pointer-drag';
+import { PANE_FILE_DROP, dispatchPaneFileDrop, joinLocalChild, type PaneFileDrop } from '@/lib/pane-file-drag';
 import { ContextMenu, type MenuItem } from './context-menu';
 import { SftpBreadcrumb } from './sftp-breadcrumb';
 import { SftpFavorites } from './sftp-favorites';
@@ -179,6 +181,11 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
   const currentPath = tab.cwd.replace(/\/+$/, '') || '/';
   const parentPath = currentPath.slice(0, currentPath.lastIndexOf('/')) || '/';
   const [dragOver, setDragOver] = useState(false);
+  const [dragOut, setDragOut] = useState<number | null>(null);
+  const [paneTransfer, setPaneTransfer] = useState<string | null>(null);
+  const paneTransferLock = useRef(false);
+  const remoteDragCancel = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => remoteDragCancel.current?.(), [tab.connectionId, isVisible]);
   const [prompt, setPrompt] = useState<PendingPrompt | null>(null);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [copiedFiles, setCopiedFiles] = useState<{ connectionId: number; entries: RemoteFile[] } | null>(null);
@@ -764,15 +771,85 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
     setAnchor(path);
   }
 
-  // SFTP drag-OUT (dragging a remote file from the pane into Windows
-  // Explorer) is not supported. We tried both OS-level OLE drag
-  // (`DoDragDrop`) and HTML5 `dragstart` with `setData('DownloadURL')`
-  // — WebView2 blocks both. Once WebView2 is loaded into the process,
-  // Chromium's drag controller refuses to let the host start an OS
-  // drag, and the HTML5 dragstart → OS drag conversion never fires.
-  // There is no current Microsoft-supplied API to initiate an OS-level
-  // virtual-file drag from a WebView2 host. Right-click → Download…
-  // (above) is the supported path.
+  // Pointer drag stays inside the webview; Explorer still uses Download…
+  function startFileDrag(entry: SftpEntry, event: React.PointerEvent) {
+    const connectionId = tab.connectionId;
+    if (!isVisible || !canCopyFiles || paneTransferLock.current || connectionId == null
+      || !isRegularRemoteFile(entry) || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const items = selected.has(entry.full_path)
+      ? sortedEntries.filter((item) => selected.has(item.full_path) && isRegularRemoteFile(item))
+      : [entry];
+    const files = items.map(({ full_path: path, name }) => ({ path, name }));
+    remoteDragCancel.current?.();
+    let hovered: HTMLElement | null = null;
+    const targetAt = (x: number, y: number) =>
+      document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-local-drop-dir]') ?? null;
+    remoteDragCancel.current = beginPointerDrag(event, {
+      onDragStart: () => setDragOut(files.length),
+      onDragMove: (x, y) => {
+        const target = targetAt(x, y);
+        if (target === hovered) return;
+        if (hovered) delete hovered.dataset.paneDropHover;
+        hovered = target;
+        if (hovered) hovered.dataset.paneDropHover = 'true';
+      },
+      onDrop: (x, y) => {
+        const directory = targetAt(x, y)?.dataset.localDropDir;
+        if (directory) dispatchPaneFileDrop({ connectionId, direction: 'download', directory, files });
+      },
+      onEnd: () => {
+        if (hovered) delete hovered.dataset.paneDropHover;
+        setDragOut(null);
+      },
+    });
+  }
+
+  const onPaneFileDrop = useEffectEvent(async (drop: PaneFileDrop) => {
+    if (!isVisible || !canCopyFiles || prompt || confirm || paneTransferLock.current
+      || drop.connectionId !== tab.connectionId || !drop.files.length) return;
+    paneTransferLock.current = true;
+    let copied = 0;
+    const skipped: string[] = [];
+    let failed = 0;
+    const upload = drop.direction === 'upload';
+    const action = upload ? '업로드' : '다운로드';
+    try {
+      for (const [idx, file] of drop.files.entries()) {
+        const current = useTabs.getState().tabs.find((item) => item.tabId === tab.tabId);
+        if (current?.connectionId !== drop.connectionId || current.status !== 'connected') {
+          failed += drop.files.length - idx;
+          break;
+        }
+        setPaneTransfer(`${action} ${idx + 1}/${drop.files.length} · ${file.name}`);
+        try {
+          if (!upload && !isSafeLocalName(file.name)) throw new Error('Windows에서 사용할 수 없는 파일 이름입니다.');
+          const local = upload ? file.path : joinLocalChild(drop.directory, file.name);
+          const remote = upload ? joinRemote(drop.directory, file.name) : file.path;
+          if (await api.sftpCopyBetweenPanes(drop.connectionId, local, remote, upload)) copied++;
+          else skipped.push(file.name);
+        } catch (error) {
+          failed++;
+          toast.danger(`${action} 실패: ${file.name}`, errMessage(error));
+        }
+      }
+      const summary = `복사 ${copied}개 · 같은 이름 건너뜀 ${skipped.length}개 · 실패 ${failed}개`;
+      const details = skipped.length ? `${summary} · ${skipped.slice(0, 3).join(', ')}` : summary;
+      if (failed) toast.danger(`${action} 결과`, details);
+      else if (skipped.length) toast.info(`${action} 결과`, details);
+      else toast.success(`${action} 완료`, summary);
+    } finally {
+      paneTransferLock.current = false;
+      setPaneTransfer(null);
+      if (upload) void latestRefresh.current();
+      else window.dispatchEvent(new Event('ezterm:local-files-changed'));
+    }
+  });
+
+  useEffect(() => {
+    const listener = (event: Event) => { void onPaneFileDrop((event as CustomEvent<PaneFileDrop>).detail); };
+    window.addEventListener(PANE_FILE_DROP, listener);
+    return () => window.removeEventListener(PANE_FILE_DROP, listener);
+  }, []);
 
   async function handleUploadClick() {
     const cid = tab.connectionId;
@@ -803,7 +880,9 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
 
   return (
     <div
-      className="h-full border-r border-border bg-surface flex flex-col min-h-0 shrink-0 relative"
+      className="h-full border-r border-border bg-surface flex flex-col min-h-0 shrink-0 relative data-[pane-drop-hover=true]:ring-2 data-[pane-drop-hover=true]:ring-inset data-[pane-drop-hover=true]:ring-accent"
+      data-sftp-drop-dir={canCopyFiles && isVisible ? tab.cwd : undefined}
+      data-sftp-drop-connection={canCopyFiles && isVisible ? tab.connectionId : undefined}
       style={{ width: paneWidth }}
       onDragOver={(ev) => {
         ev.preventDefault();
@@ -966,6 +1045,8 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
               onContext={openContext}
               onFolderDrop={handleFolderDrop}
               onSelectMouseDown={handleRowMouseDown}
+              onFilePointerDown={startFileDrag}
+              dropDirectory={canCopyFiles && isVisible && e.is_dir && !e.is_symlink ? e.full_path : undefined}
             />
           ))}
         </div>
@@ -974,6 +1055,8 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
         setDirJobs((js) => js.filter((j) => j.id !== id))
       } />
       {pasting && <div role="status" className="px-2 py-1 text-xs text-muted">SFTP 파일 복사 중…</div>}
+      {dragOut != null && <div className="pointer-events-none absolute inset-x-2 bottom-10 z-50 p-2 rounded bg-surface2 border border-accent text-xs shadow-lg">파일 {dragOut}개 · Local files 창으로 놓으면 다운로드합니다.</div>}
+      {paneTransfer && <div role="status" className="px-2 py-1 text-xs text-muted truncate">{paneTransfer}</div>}
       <StreamingUploadStatus uploads={streamingUploads} />
       <TransferStatus tracked={transfers} />
 

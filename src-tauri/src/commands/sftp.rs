@@ -523,19 +523,33 @@ async fn copy_remote(
     source: &str,
     destination: &str,
 ) -> Result<bool> {
-    use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
-    use tokio::io::AsyncWriteExt;
+    require_regular_remote(s, source).await?;
+    let mut input = s.open(source).await.map_err(sftp_error)?;
+    write_new_remote(s, &mut input, destination).await
+}
 
-    fn sftp_error(error: russh_sftp::client::error::Error) -> AppError {
-        AppError::Sftp(error.to_string())
-    }
-    let attrs = s.symlink_metadata(source).await.map_err(sftp_error)?;
-    if attrs.file_type() != FileType::File {
+fn sftp_error(error: russh_sftp::client::error::Error) -> AppError {
+    AppError::Sftp(error.to_string())
+}
+
+async fn require_regular_remote(s: &russh_sftp::client::SftpSession, path: &str) -> Result<()> {
+    let attrs = s.symlink_metadata(path).await.map_err(sftp_error)?;
+    if attrs.file_type() != russh_sftp::protocol::FileType::File {
         return Err(AppError::Validation(
-            "Only regular files can be duplicated".into(),
+            "Only regular files can be copied".into(),
         ));
     }
-    let mut input = s.open(source).await.map_err(sftp_error)?;
+    Ok(())
+}
+
+async fn write_new_remote<R: tokio::io::AsyncRead + Unpin + Send>(
+    s: &russh_sftp::client::SftpSession,
+    input: &mut R,
+    destination: &str,
+) -> Result<bool> {
+    use russh_sftp::protocol::{FileAttributes, OpenFlags};
+    use tokio::io::AsyncWriteExt;
+
     // CREATE + EXCLUDE reserves the name atomically on the server. A
     // preliminary existence check alone could overwrite a racing writer.
     let mut output = match s
@@ -553,7 +567,7 @@ async fn copy_remote(
         Err(_) if s.symlink_metadata(destination).await.is_ok() => return Ok(false),
         Err(error) => return Err(sftp_error(error)),
     };
-    let copied = tokio::io::copy(&mut input, &mut output).await;
+    let copied = tokio::io::copy(input, &mut output).await;
     let closed = output.shutdown().await;
     drop(output);
     if let Err(error) = copied.and(closed) {
@@ -565,6 +579,83 @@ async fn copy_remote(
         };
     }
     Ok(true)
+}
+
+/// Copy an ordinary file between the local pane and a connected SSH pane.
+#[tauri::command]
+pub async fn sftp_copy_between_panes(
+    state: State<'_, AppState>,
+    connection_id: u64,
+    local_path: String,
+    remote_path: String,
+    upload: bool,
+) -> Result<bool> {
+    super::require_unlocked(&state).await?;
+    let remote_path = crate::sftp::normalise_remote_path(&remote_path)?;
+    let browser = require_browser(&state, connection_id).await?;
+    let FileBrowser::Sftp(handle) = &*browser else {
+        return Err(AppError::Validation("File drag requires SSH/SFTP".into()));
+    };
+    let local_path = PathBuf::from(local_path);
+    if !local_path.is_absolute() {
+        return Err(AppError::Validation(
+            "An absolute local path is required".into(),
+        ));
+    }
+    handle
+        .with_session(async move |s: &mut russh_sftp::client::SftpSession| {
+            if upload {
+                if !crate::comparison_read::local_regular(
+                    &tokio::fs::symlink_metadata(&local_path).await?,
+                ) {
+                    return Err(AppError::Validation(
+                        "Only regular files can be uploaded".into(),
+                    ));
+                }
+                let mut input = tokio::fs::File::open(&local_path).await?;
+                write_new_remote(s, &mut input, &remote_path).await
+            } else {
+                download_new_local(s, &remote_path, &local_path).await
+            }
+        })
+        .await
+}
+
+async fn download_new_local(
+    s: &russh_sftp::client::SftpSession,
+    remote_path: &str,
+    local_path: &std::path::Path,
+) -> Result<bool> {
+    use tokio::io::AsyncWriteExt;
+    let name = local_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| AppError::Validation("A valid local file name is required".into()))?;
+    if !super::files::valid_duplicate_name(name) {
+        return Err(AppError::Validation(
+            "Enter a valid Windows file name".into(),
+        ));
+    }
+    let directory = tokio::fs::canonicalize(local_path.parent().ok_or(AppError::NotFound)?).await?;
+    let destination = directory.join(name);
+    match tokio::fs::symlink_metadata(&destination).await {
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    require_regular_remote(s, remote_path).await?;
+    let mut input = s.open(remote_path).await.map_err(sftp_error)?;
+    let (file, temp) = tempfile::NamedTempFile::new_in(directory)?.into_parts();
+    let mut output = tokio::fs::File::from_std(file);
+    tokio::io::copy(&mut input, &mut output).await?;
+    output.flush().await?;
+    output.sync_all().await?;
+    drop(output);
+    match temp.persist_noclobber(destination) {
+        Ok(()) => Ok(true),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error.error.into()),
+    }
 }
 
 #[tauri::command]
@@ -977,6 +1068,43 @@ mod sftp_server_tests {
         assert!(!copy_remote(&s, from, from).await.unwrap());
         assert_eq!(std::fs::read(&across).unwrap(), data);
         assert_eq!(std::fs::read(&original).unwrap(), data);
+        let uploaded = another.join("업로드.bin");
+        let downloaded = dir.path().join("다운로드.bin");
+        let mut input = tokio::fs::File::open(&original).await.unwrap();
+        assert!(
+            super::write_new_remote(&s, &mut input, uploaded.to_str().unwrap())
+                .await
+                .unwrap()
+        );
+        let mut input = tokio::fs::File::open(&target).await.unwrap();
+        assert!(
+            !super::write_new_remote(&s, &mut input, uploaded.to_str().unwrap())
+                .await
+                .unwrap()
+        );
+        assert_eq!(std::fs::read(&uploaded).unwrap(), data);
+        assert!(
+            super::download_new_local(&s, uploaded.to_str().unwrap(), &downloaded)
+                .await
+                .unwrap()
+        );
+        assert_eq!(std::fs::read(&downloaded).unwrap(), data);
+        std::fs::write(&downloaded, b"keep").unwrap();
+        assert!(
+            !super::download_new_local(&s, uploaded.to_str().unwrap(), &downloaded)
+                .await
+                .unwrap()
+        );
+        assert_eq!(std::fs::read(&downloaded).unwrap(), b"keep");
+        assert!(
+            super::download_new_local(
+                &s,
+                dir.path().join("link").to_str().unwrap(),
+                &dir.path().join("reject")
+            )
+            .await
+            .is_err()
+        );
         assert!(
             duplicate_remote(&s, dir.path().join("link").to_str().unwrap(), to)
                 .await
