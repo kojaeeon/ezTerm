@@ -111,6 +111,7 @@ async fn main() {
             commands::sftp::sftp_remove,
             commands::sftp::sftp_rename,
             commands::sftp::sftp_duplicate,
+            commands::sftp::sftp_copy_file,
             commands::sftp::sftp_chmod,
             commands::sftp::sftp_realpath,
             commands::sftp::sftp_upload,

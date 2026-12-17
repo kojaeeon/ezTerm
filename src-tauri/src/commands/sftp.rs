@@ -459,7 +459,34 @@ pub async fn sftp_duplicate(
     }
 }
 
-fn duplicate_destination(source: &str, name: &str) -> Result<String> {
+#[tauri::command]
+pub async fn sftp_copy_file(
+    state: State<'_, AppState>,
+    connection_id: u64,
+    source: String,
+    directory: String,
+    name: String,
+) -> Result<bool> {
+    super::require_unlocked(&state).await?;
+    let source = crate::sftp::normalise_remote_path(&source)?;
+    let directory = crate::sftp::normalise_remote_path(&directory)?;
+    let destination = copy_destination(&directory, &name)?;
+    let browser = require_browser(&state, connection_id).await?;
+    match &*browser {
+        FileBrowser::Sftp(handle) => {
+            handle
+                .with_session(async move |s: &mut russh_sftp::client::SftpSession| {
+                    copy_remote(s, &source, &destination).await
+                })
+                .await
+        }
+        FileBrowser::Wsl(_) => Err(AppError::Validation(
+            "File copy here requires an SSH/SFTP tab".into(),
+        )),
+    }
+}
+
+fn copy_destination(directory: &str, name: &str) -> Result<String> {
     if name.trim().is_empty()
         || matches!(name, "." | "..")
         || name
@@ -468,11 +495,15 @@ fn duplicate_destination(source: &str, name: &str) -> Result<String> {
     {
         return Err(AppError::Validation("Enter a file name, not a path".into()));
     }
+    Ok(format!("{}/{name}", directory.trim_end_matches('/')))
+}
+
+fn duplicate_destination(source: &str, name: &str) -> Result<String> {
     let (parent, leaf) = source.rsplit_once('/').ok_or(AppError::PathTraversal)?;
     if leaf.is_empty() || leaf == name {
         return Err(AppError::Validation("Choose a different file name".into()));
     }
-    Ok(format!("{parent}/{name}"))
+    copy_destination(parent, name)
 }
 
 async fn duplicate_remote(
@@ -480,6 +511,18 @@ async fn duplicate_remote(
     source: &str,
     destination: &str,
 ) -> Result<()> {
+    if !copy_remote(s, source, destination).await? {
+        return Err(AppError::Validation("Destination already exists".into()));
+    }
+    Ok(())
+}
+
+/// Returns false only when the requested destination is already occupied.
+async fn copy_remote(
+    s: &russh_sftp::client::SftpSession,
+    source: &str,
+    destination: &str,
+) -> Result<bool> {
     use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
     use tokio::io::AsyncWriteExt;
 
@@ -495,7 +538,7 @@ async fn duplicate_remote(
     let mut input = s.open(source).await.map_err(sftp_error)?;
     // CREATE + EXCLUDE reserves the name atomically on the server. A
     // preliminary existence check alone could overwrite a racing writer.
-    let mut output = s
+    let mut output = match s
         .open_with_flags_and_attributes(
             destination,
             OpenFlags::WRITE | OpenFlags::CREATE | OpenFlags::EXCLUDE,
@@ -505,7 +548,11 @@ async fn duplicate_remote(
             },
         )
         .await
-        .map_err(sftp_error)?;
+    {
+        Ok(output) => output,
+        Err(_) if s.symlink_metadata(destination).await.is_ok() => return Ok(false),
+        Err(error) => return Err(sftp_error(error)),
+    };
     let copied = tokio::io::copy(&mut input, &mut output).await;
     let closed = output.shutdown().await;
     drop(output);
@@ -517,7 +564,7 @@ async fn duplicate_remote(
             ))),
         };
     }
-    Ok(())
+    Ok(true)
 }
 
 #[tauri::command]
@@ -871,7 +918,9 @@ mod link_tests {
 /// installed; GitHub's Ubuntu runners ship it.
 #[cfg(all(test, unix))]
 mod sftp_server_tests {
-    use super::{duplicate_destination, duplicate_remote, list_sftp_dir};
+    use super::{
+        copy_destination, copy_remote, duplicate_destination, duplicate_remote, list_sftp_dir,
+    };
 
     #[test]
     fn duplicate_destination_accepts_only_a_different_leaf_name() {
@@ -899,6 +948,11 @@ mod sftp_server_tests {
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("원본.bin");
         let target = dir.path().join("원본 - 복사본.bin");
+        let another = dir.path().join("다른 폴더");
+        std::fs::create_dir(&another).unwrap();
+        let other_dir = another.to_str().unwrap();
+        let across = copy_destination(other_dir, "원본.bin").unwrap();
+        assert!(copy_destination(other_dir, "../outside.bin").is_err());
         let data: Vec<u8> = (0..=255).cycle().take(256 * 1024).collect();
         std::fs::write(&original, &data).unwrap();
         std::os::unix::fs::symlink(&original, dir.path().join("link")).unwrap();
@@ -918,6 +972,10 @@ mod sftp_server_tests {
         std::fs::write(&target, b"keep").unwrap();
         assert!(duplicate_remote(&s, from, to).await.is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        assert!(copy_remote(&s, from, &across).await.unwrap());
+        assert!(!copy_remote(&s, from, &across).await.unwrap());
+        assert!(!copy_remote(&s, from, from).await.unwrap());
+        assert_eq!(std::fs::read(&across).unwrap(), data);
         assert_eq!(std::fs::read(&original).unwrap(), data);
         assert!(
             duplicate_remote(&s, dir.path().join("link").to_str().unwrap(), to)

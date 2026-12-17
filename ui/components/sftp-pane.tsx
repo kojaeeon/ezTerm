@@ -106,10 +106,25 @@ function joinRemote(dir: string, name: string): string {
   return `${dir.replace(/\/+$/, '')}/${name}`;
 }
 
+type RemoteFile = Pick<SftpEntry, 'full_path' | 'name'>;
+type PasteBatch = {
+  connectionId: number;
+  directory: string;
+  pending: RemoteFile[];
+  copied: number;
+  skipped: number;
+  failed: number;
+};
+
+function isRegularRemoteFile(entry: SftpEntry): boolean {
+  return !entry.is_dir && !entry.is_symlink && !entry.is_special;
+}
+
 type PendingPrompt =
   | { kind: 'mkdir' }
   | { kind: 'rename'; entry: SftpEntry }
-  | { kind: 'duplicate'; entry: SftpEntry; connectionId: number };
+  | { kind: 'duplicate'; entry: SftpEntry; connectionId: number }
+  | { kind: 'paste-conflict'; entry: RemoteFile; batch: PasteBatch };
 
 type PendingConfirm =
   | { kind: 'delete'; entry: SftpEntry };
@@ -166,6 +181,12 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
   const [dragOver, setDragOver] = useState(false);
   const [prompt, setPrompt] = useState<PendingPrompt | null>(null);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [copiedFiles, setCopiedFiles] = useState<{ connectionId: number; entries: RemoteFile[] } | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const pasteLock = useRef(false);
+  const canCopyFiles = opened && tab.status === 'connected' && tab.session.session_kind === 'ssh';
+  const canPasteFiles = canCopyFiles && !pasting && !prompt && copiedFiles !== null
+    && copiedFiles.connectionId === tab.connectionId;
   const [dirJobs, setDirJobs] = useState<DirJob[]>([]);
   const [streamingUploads, setStreamingUploads] = useState<StreamingUpload[]>([]);
   // Selection state for multi-file drag-out. Set of `full_path`
@@ -203,6 +224,10 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
       setError(errMessage(e));
     }
   }, [tab.connectionId, tab.cwd, opened, isVisible]);
+
+  const latestRefresh = useRef(refresh);
+  useEffect(() => { latestRefresh.current = refresh; }, [refresh]);
+  useEffect(() => { setCopiedFiles(null); }, [tab.connectionId]);
 
   // Open the SFTP subsystem when the pane is shown on a connected tab, and
   // again whenever the tab's connection changes (reconnect). `opened` gates
@@ -294,18 +319,101 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
     }
   }
 
-  function handleCopyPathKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (!isVisible || prompt || confirm || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey
-      || event.key.toLowerCase() !== 'c') return;
+  function copyRemoteFiles(selection: SftpEntry[]) {
+    const cid = tab.connectionId;
+    if (!canCopyFiles || cid == null) return;
+    const files = selection.filter(isRegularRemoteFile)
+      .map(({ full_path, name }) => ({ full_path, name }));
+    if (files.length === 0) return;
+    setCopiedFiles({ connectionId: cid, entries: files });
+    toast.success('SFTP 파일 복사', `${files.length}개. 대상 폴더에서 Ctrl+V`);
+  }
+
+  function verifyPasteConnection(batch: PasteBatch) {
+    const current = useTabs.getState().tabs.find((t) => t.tabId === tab.tabId);
+    if (current?.connectionId !== batch.connectionId || current.status !== 'connected') {
+      throw new Error('SSH 연결이 바뀌었습니다. 파일을 다시 복사하세요.');
+    }
+  }
+
+  async function runPaste(batch: PasteBatch, retryName?: string) {
+    if (pasteLock.current) return;
+    pasteLock.current = true;
+    setPasting(true);
+    try {
+      if (retryName !== undefined) {
+        verifyPasteConnection(batch);
+        const entry = batch.pending[0];
+        if (!await api.sftpCopyFile(batch.connectionId, entry.full_path, batch.directory, retryName)) {
+          throw new Error('이 이름도 이미 사용 중입니다.');
+        }
+        batch.pending.shift();
+        batch.copied++;
+      }
+      setPrompt(null);
+      while (batch.pending.length > 0) {
+        verifyPasteConnection(batch);
+        const entry = batch.pending[0];
+        try {
+          const copied = await api.sftpCopyFile(batch.connectionId, entry.full_path, batch.directory, entry.name);
+          if (!copied) {
+            setPrompt({ kind: 'paste-conflict', entry, batch });
+            return;
+          }
+          batch.copied++;
+        } catch (error) {
+          batch.failed++;
+          toast.danger(`파일 복사 실패: ${entry.name}`, errMessage(error));
+        }
+        batch.pending.shift();
+      }
+      const summary = `복사 ${batch.copied}개 · 건너뜀 ${batch.skipped}개 · 실패 ${batch.failed}개`;
+      if (batch.failed) toast.danger('SFTP 붙여넣기 결과', summary);
+      else toast.success('SFTP 붙여넣기 완료', summary);
+    } finally {
+      setPasting(false);
+      pasteLock.current = false;
+      void latestRefresh.current();
+    }
+  }
+
+  function continuePaste(batch: PasteBatch) {
+    void runPaste(batch).catch((error) => {
+      setPrompt(null);
+      toast.danger('SFTP 붙여넣기 중단', errMessage(error));
+    });
+  }
+
+  function pasteRemoteFiles(directory: string) {
+    if (!canPasteFiles || !copiedFiles || pasteLock.current) return;
+    continuePaste({
+      connectionId: copiedFiles.connectionId, directory,
+      pending: [...copiedFiles.entries], copied: 0, skipped: 0, failed: 0,
+    });
+  }
+
+  function handleFileClipboardKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    if (!isVisible || prompt || confirm || !event.ctrlKey || event.altKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (key !== 'c' && (key !== 'v' || event.shiftKey)) return;
     const target = event.target as HTMLElement;
     if (target.closest('input, textarea, [contenteditable="true"]')) return;
+    if (key === 'v') {
+      if (!canPasteFiles || event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu(null);
+      pasteRemoteFiles(tab.cwd);
+      return;
+    }
     if (!fileListRef.current?.contains(target) && !target.closest('[role="menu"]')) return;
-    const paths = sortedEntries.filter((entry) => selected.has(entry.full_path)).map((entry) => entry.full_path);
-    if (paths.length === 0) return;
+    const selection = sortedEntries.filter((entry) => selected.has(entry.full_path));
+    if (event.shiftKey ? selection.length === 0 : !canCopyFiles || !selection.some(isRegularRemoteFile)) return;
     event.preventDefault();
     event.stopPropagation();
     setMenu(null);
-    void copyAbsolutePaths(paths);
+    if (event.shiftKey) void copyAbsolutePaths(selection.map((entry) => entry.full_path));
+    else copyRemoteFiles(selection);
   }
 
   function openContext(e: SftpEntry, x: number, y: number) {
@@ -324,6 +432,15 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
       shortcut: 'Ctrl+Shift+C',
       onClick: () => { void copyAbsolutePaths(paths); },
     }, { separator: true }];
+    if (tab.session.session_kind === 'ssh') {
+      const selection = sortedEntries.filter((entry) => paths.includes(entry.full_path));
+      items.unshift(
+        { label: '파일 복사', shortcut: 'Ctrl+C', disabled: !canCopyFiles || !selection.some(isRegularRemoteFile),
+          onClick: () => copyRemoteFiles(selection) },
+        { label: '여기에 붙여넣기', disabled: !canPasteFiles,
+          onClick: () => pasteRemoteFiles(e.is_dir && !e.is_symlink ? e.full_path : tab.cwd) },
+      );
+    }
     if (tab.session.session_kind === 'ssh' && canDownload(e)) {
       items.push({
         label: 'ezedit',
@@ -704,7 +821,7 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
           setDragOver(false);
         }
       }}
-      onKeyDownCapture={handleCopyPathKeyDown}
+      onKeyDownCapture={handleFileClipboardKeyDown}
       onDrop={handleDrop}
     >
       <div className="h-8 px-1.5 border-b border-border flex items-center gap-1 shrink-0">
@@ -777,7 +894,13 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
           setMenu({
             x: event.clientX,
             y: event.clientY,
-            items: [{ label: 'New directory…', disabled: !opened || tab.status !== 'connected', onClick: () => setPrompt({ kind: 'mkdir' }) }],
+            items: [
+              ...(tab.session.session_kind === 'ssh' ? [{
+                label: '여기에 붙여넣기', shortcut: 'Ctrl+V', disabled: !canPasteFiles,
+                onClick: () => pasteRemoteFiles(tab.cwd),
+              }] : []),
+              { label: 'New directory…', disabled: !opened || tab.status !== 'connected', onClick: () => setPrompt({ kind: 'mkdir' }) },
+            ],
           });
         }}
       >
@@ -850,6 +973,7 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
       <DirectoryJobs jobs={dirJobs} onClear={(id) =>
         setDirJobs((js) => js.filter((j) => j.id !== id))
       } />
+      {pasting && <div role="status" className="px-2 py-1 text-xs text-muted">SFTP 파일 복사 중…</div>}
       <StreamingUploadStatus uploads={streamingUploads} />
       <TransferStatus tracked={transfers} />
 
@@ -878,6 +1002,19 @@ export function SftpPane({ tab, isVisible = true, onEzEdit, compareBaseline, onC
             toast.success('Directory created', name);
           }}
         />
+      )}
+
+      {prompt?.kind === 'paste-conflict' && (
+        <PromptDialog key={prompt.entry.full_path}
+          title={`같은 이름의 파일이 있어요: ${prompt.entry.name}`} label="새 파일 이름"
+          initialValue={duplicateName(prompt.entry.name)} confirmText="이름 바꿔 복사" cancelText="건너뛰기"
+          onCancel={() => {
+            if (pasteLock.current) return;
+            prompt.batch.pending.shift();
+            prompt.batch.skipped++;
+            continuePaste(prompt.batch);
+          }}
+          onConfirm={(name) => runPaste(prompt.batch, name)} />
       )}
 
       {prompt?.kind === 'duplicate' && (

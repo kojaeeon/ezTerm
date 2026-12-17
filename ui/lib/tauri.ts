@@ -176,6 +176,8 @@ export const api = {
   // SFTP
   sftpDuplicate: (connectionId: number, source: string, name: string) =>
     invoke<void>('sftp_duplicate', { connectionId, source, name }),
+  sftpCopyFile: (connectionId: number, source: string, directory: string, name: string) =>
+    invoke<boolean>('sftp_copy_file', { connectionId, source, directory, name }),
   sftpOpen:     (connectionId: number) => invoke<void>('sftp_open', { connectionId }),
   sftpList:     (connectionId: number, path: string) =>
     invoke<SftpEntry[]>('sftp_list', { connectionId, path }),
