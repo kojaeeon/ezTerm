@@ -433,10 +433,41 @@ pub async fn local_files_duplicate(
         .map_err(|e| AppError::Validation(e.to_string()))?
 }
 
+#[tauri::command]
+pub async fn local_files_copy_here(
+    state: State<'_, AppState>,
+    source: String,
+    directory: String,
+    name: String,
+) -> Result<bool> {
+    super::require_unlocked(&state).await?;
+    tokio::task::spawn_blocking(move || {
+        copy_local_to(
+            std::path::Path::new(&source),
+            std::path::Path::new(&directory),
+            &name,
+        )
+        .map(|path| path.is_some())
+    })
+    .await
+    .map_err(|e| AppError::Validation(e.to_string()))?
+}
+
 fn duplicate_local(source: &std::path::Path, name: &str) -> Result<String> {
-    if !source.is_absolute() {
+    let parent = source.parent().ok_or(AppError::NotFound)?;
+    copy_local_to(source, parent, name)?
+        .ok_or_else(|| AppError::Validation("A file with this name already exists".into()))
+}
+
+/// Returns None when the destination is occupied, including a racing writer.
+fn copy_local_to(
+    source: &std::path::Path,
+    directory: &std::path::Path,
+    name: &str,
+) -> Result<Option<String>> {
+    if !source.is_absolute() || !directory.is_absolute() {
         return Err(AppError::Validation(
-            "An absolute file path is required".into(),
+            "Absolute file and folder paths are required".into(),
         ));
     }
     if !valid_duplicate_name(name) {
@@ -448,22 +479,28 @@ fn duplicate_local(source: &std::path::Path, name: &str) -> Result<String> {
     let source = parent.join(source.file_name().ok_or(AppError::NotFound)?);
     if !std::fs::symlink_metadata(&source)?.is_file() {
         return Err(AppError::Validation(
-            "Only regular files can be duplicated".into(),
+            "Only regular files can be copied".into(),
         ));
     }
+    let directory = std::fs::canonicalize(directory)?;
+    if !directory.is_dir() {
+        return Err(AppError::Validation("Choose a destination folder".into()));
+    }
+    let destination = directory.join(name);
+    match std::fs::symlink_metadata(&destination) {
+        Ok(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
     let mut input = std::fs::File::open(source)?;
-    let destination = parent.join(name);
-    let mut temp = tempfile::NamedTempFile::new_in(&parent)?;
+    let mut temp = tempfile::NamedTempFile::new_in(&directory)?;
     std::io::copy(&mut input, temp.as_file_mut())?;
     temp.as_file().sync_all()?;
-    temp.persist_noclobber(&destination).map_err(|e| {
-        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
-            AppError::Validation("A file with this name already exists".into())
-        } else {
-            e.error.into()
-        }
-    })?;
-    Ok(display_path(&destination))
+    match temp.persist_noclobber(&destination) {
+        Ok(_) => Ok(Some(display_path(&destination))),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(e) => Err(e.error.into()),
+    }
 }
 
 fn valid_duplicate_name(name: &str) -> bool {
@@ -511,6 +548,47 @@ mod duplicate_tests {
         assert_eq!(std::fs::read(copy).unwrap(), b"keep");
         assert_eq!(std::fs::read(original).unwrap(), bytes);
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn copy_here_keeps_binary_and_reports_conflicts_across_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let dest = root.path().join("다른 폴더");
+        std::fs::create_dir(&dest).unwrap();
+        let source = root.path().join("원본.bin");
+        let target = dest.join("원본.bin");
+        std::fs::write(&source, [0, 255, 42]).unwrap();
+        std::fs::write(&target, b"keep").unwrap();
+        assert_eq!(copy_local_to(&source, &dest, "원본.bin").unwrap(), None);
+        assert_eq!(std::fs::read(target).unwrap(), b"keep");
+        copy_local_to(&source, &dest, "복사본.bin")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dest.join("복사본.bin")).unwrap(),
+            [0, 255, 42]
+        );
+        assert_eq!(
+            copy_local_to(&source, root.path(), "원본.bin").unwrap(),
+            None
+        );
+        assert!(copy_local_to(&dest, root.path(), "folder.bin").is_err());
+        assert!(copy_local_to(&source, &dest, "../outside.bin").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_here_refuses_source_links_and_counts_dangling_target_as_conflict() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("source");
+        let link = root.path().join("link");
+        let dangling = root.path().join("dangling");
+        std::fs::write(&src, b"keep").unwrap();
+        std::os::unix::fs::symlink(&src, &link).unwrap();
+        std::os::unix::fs::symlink(root.path().join("missing"), &dangling).unwrap();
+        assert!(copy_local_to(&link, root.path(), "copy").is_err());
+        assert_eq!(copy_local_to(&src, root.path(), "dangling").unwrap(), None);
+        assert!(std::fs::symlink_metadata(dangling).unwrap().is_symlink());
     }
 
     #[test]

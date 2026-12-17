@@ -52,6 +52,7 @@ async fn main() {
             commands::files::local_files_roots,
             commands::files::local_files_copy,
             commands::files::local_files_duplicate,
+            commands::files::local_files_copy_here,
             commands::files::local_files_icons,
             commands::files::local_files_explorer,
             commands::files::local_files_clipboard,

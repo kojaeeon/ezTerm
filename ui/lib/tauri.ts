@@ -172,6 +172,8 @@ export const api = {
 
   localFilesDuplicate: (source: string, name: string) =>
     invoke<string>('local_files_duplicate', { source, name }),
+  localFilesCopyHere: (source: string, directory: string, name: string) =>
+    invoke<boolean>('local_files_copy_here', { source, directory, name }),
 
   // SFTP
   sftpDuplicate: (connectionId: number, source: string, name: string) =>
