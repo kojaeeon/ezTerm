@@ -56,6 +56,11 @@ export interface LocalListing {
 }
 
 export const api = {
+  picoChatRequest: (executable: string, port: string, operation: 'ai-check' | 'ai-models' | 'ai-ask', goal?: string, model?: string) =>
+    invoke<{ type: string; models?: unknown; text?: string }>('pico_chat_request', { executable, port, operation, goal, model }),
+  picoChatDiagnostic: (connectionId: number, line: string) =>
+    invoke<{ text: string; status: number | null; truncated: boolean }>('pico_chat_diagnostic', { connectionId, line }),
+
   fileCompare: (connectionId: number, localPath: string, remotePath: string, ignoreLineEndings = true) =>
     invoke<CompareResult>('file_compare', { connectionId, localPath, remotePath, ignoreLineEndings }),
   terminalSaveLog: (path: string, content: string) =>

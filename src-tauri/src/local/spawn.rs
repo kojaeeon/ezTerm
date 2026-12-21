@@ -12,7 +12,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Connection, LocalInput, WslMeta};
+use super::{Connection, LocalInput, WslMeta, registry::DiagnosticShell};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 
@@ -71,13 +71,31 @@ pub async fn spawn(
         None
     };
 
+    let shell = if cfg!(windows) && req.kind == "local" {
+        let name = req
+            .program
+            .trim()
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match name.as_str() {
+            "" | "cmd" | "cmd.exe" => Some(DiagnosticShell::Cmd),
+            "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe" => {
+                Some(DiagnosticShell::PowerShell)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
     spawn_command(
         state,
         app,
         cmd,
         (req.cols, req.rows),
         output,
-        wsl_meta,
+        (wsl_meta, shell),
         None,
     )
     .await
@@ -91,7 +109,7 @@ pub(crate) async fn spawn_editor(
     output: Channel<InvokeResponseBody>,
 ) -> Result<(u64, oneshot::Receiver<EditorExit>)> {
     let (done, exit) = oneshot::channel();
-    let outcome = spawn_command(state, app, cmd, size, output, None, Some(done)).await?;
+    let outcome = spawn_command(state, app, cmd, size, output, (None, None), Some(done)).await?;
     Ok((outcome.connection_id, exit))
 }
 
@@ -101,7 +119,7 @@ async fn spawn_command(
     cmd: CommandBuilder,
     (cols, rows): (u16, u16),
     output: Channel<InvokeResponseBody>,
-    wsl_meta: Option<WslMeta>,
+    (wsl_meta, diagnostic_shell): (Option<WslMeta>, Option<DiagnosticShell>),
     done: Option<oneshot::Sender<EditorExit>>,
 ) -> Result<SpawnOutcome> {
     let id = state.local.alloc_id();
@@ -215,6 +233,7 @@ async fn spawn_command(
             stdin: tx,
             output_sent,
             wsl_meta,
+            diagnostic_shell,
         })
         .await;
     Ok(SpawnOutcome { connection_id: id })

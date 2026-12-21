@@ -1,7 +1,9 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { HardDrive, PanelLeftOpen } from 'lucide-react';
+import { HardDrive, MessageSquare, PanelLeftOpen } from 'lucide-react';
 import { ScriptsMenu } from './scripts-menu';
+import { PicoChatPane } from './pico-chat-pane';
+import { ATTACH_EVENT, type ChatAttachment } from '@/lib/pico-chat';
 import { LocalFilesPane } from './local-files-pane';
 import { EzEdit } from './ezedit';
 import { FileCompareContext, type CompareBaseline } from './file-compare-context';
@@ -41,6 +43,16 @@ const SIDEBAR_DEFAULT = 240;
 
 export function MainShell({ onLock }: { onLock: () => void }) {
   const [localFilesOpen, setLocalFilesOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatAttachment, setChatAttachment] = useState<ChatAttachment | null>(null);
+  useEffect(() => {
+    const attach = (event: Event) => {
+      setChatAttachment((event as CustomEvent<ChatAttachment>).detail);
+      setChatOpen(true);
+    };
+    window.addEventListener(ATTACH_EVENT, attach);
+    return () => window.removeEventListener(ATTACH_EVENT, attach);
+  }, []);
   const [localEditPath, setLocalEditPath] = useState<string | null>(null);
   const [baseline, setBaseline] = useState<CompareBaseline | null>(null);
   const localFilesToggle = useRef<HTMLButtonElement>(null);
@@ -300,6 +312,9 @@ export function MainShell({ onLock }: { onLock: () => void }) {
               <HardDrive size={13} />Local files
             </button>
             <ScriptsMenu />
+            <button type="button" aria-pressed={chatOpen} onClick={() => setChatOpen(value => !value)}
+              className="order-last ml-auto flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-surface2 focus-ring"
+              title="PicoLink AI Chat"><MessageSquare size={13} /> AI Chat</button>
             {baseline && <div className="min-w-0 flex items-center gap-1 ml-2 text-xs" aria-label="비교 기준 파일">
               <span className="truncate rounded bg-accent/10 px-1.5 py-1 text-accent" title={baseline.path}>비교 기준 · {baseline.name}</span>
               <button type="button" className="shrink-0 rounded px-1.5 py-1 text-muted hover:bg-surface2 focus-ring"
@@ -322,6 +337,8 @@ export function MainShell({ onLock }: { onLock: () => void }) {
                   }} />
               )}
             </div>
+            <PicoChatPane visible={chatOpen} attachment={chatAttachment} close={() => setChatOpen(false)}
+              clearAttachment={expected => setChatAttachment(current => !expected || expected === current ? null : current)} />
           </div>
         </div>
       </div>

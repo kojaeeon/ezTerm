@@ -31,6 +31,7 @@ import { ReconnectLoop } from '@/lib/reconnect-loop';
 import { LOCAL_FILE_DROP, parseLocalCwd, type LocalFileDrop } from '@/lib/local-file-drop';
 import { parseRemoteCwd, remoteCwdCommand } from '@/lib/remote-cwd';
 import { scriptInput, scriptTerminals, type TerminalScript } from '@/lib/terminal-scripts';
+import { ATTACH_EVENT, ATTACH_MAX, cleanTerminalSelection, originFor, type ChatAttachment } from '@/lib/pico-chat';
 
 /** How a connect attempt ended — drives the auto-reconnect loop.
  *  - `fatal`: the user has to act (host-key prompt, auth fix, X server,
@@ -1102,6 +1103,19 @@ export function TerminalView({ tab, visible, openRemoteEditor }: Props) {
           x={menu.x} y={menu.y}
           hasSelection={!!bundleRef.current?.terminal.hasSelection()}
           onCopy={() => { doCopy(); setMenu(null); }}
+          onAttachChat={originFor(tab) ? () => {
+            setMenu(null);
+            const current = useTabs.getState().tabs.find(entry => entry.tabId === tab.tabId);
+            const origin = originFor(current);
+            if (!origin || connRef.current?.id !== origin.connectionId) return;
+            const selected = cleanTerminalSelection(bundleRef.current?.terminal.getSelection() ?? '');
+            if (!selected.trim()) return;
+            if (selected.length > ATTACH_MAX) {
+              toast.info('AI Chat 첨부', '선택 범위를 12,000자 이내로 줄여주세요.');
+              return;
+            }
+            window.dispatchEvent(new CustomEvent<ChatAttachment>(ATTACH_EVENT, { detail: {origin, text:selected} }));
+          } : undefined}
           onPaste={() => { doPaste(); setMenu(null); }}
           onSelectAll={() => { bundleRef.current?.terminal.selectAll(); setMenu(null); }}
           onClear={() => { bundleRef.current?.terminal.clear(); setMenu(null); }}

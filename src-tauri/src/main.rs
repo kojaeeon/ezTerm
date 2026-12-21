@@ -46,6 +46,8 @@ async fn main() {
         .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::terminal::terminal_save_log,
+            commands::pico_chat::pico_chat_request,
+            commands::pico_chat::pico_chat_diagnostic,
             commands::files::local_files_list,
             commands::files::local_files_archive_destination,
             commands::files::local_files_extract,

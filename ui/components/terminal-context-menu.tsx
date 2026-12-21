@@ -6,6 +6,7 @@ export interface TerminalMenuProps {
   hasSelection: boolean;
   onCopy:       () => void;
   onPaste:      () => void;
+  onAttachChat?: () => void;
   onSelectAll:  () => void;
   onClear:      () => void;
   onFind:       () => void;
@@ -31,6 +32,9 @@ export function TerminalContextMenu(p: TerminalMenuProps) {
     { label: 'Font…',            shortcut: 'Ctrl+Wheel',   onClick: p.onFont },
     { label: 'Clear scrollback', onClick: p.onClear },
   ];
+  if (p.onAttachChat) {
+    items.splice(1, 0, {label: 'AI Chat에 첨부', disabled: !p.hasSelection, onClick:p.onAttachChat});
+  }
   if (p.onEzEdit) {
     items.push({ separator: true }, { label: 'ezedit…', shortcut: 'Ctrl+Shift+E', onClick: p.onEzEdit });
   }

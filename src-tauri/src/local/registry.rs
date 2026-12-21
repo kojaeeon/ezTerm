@@ -4,6 +4,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::sync::{RwLock, mpsc};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticShell {
+    Cmd,
+    PowerShell,
+}
+
 pub struct Connection {
     pub id: u64,
     pub stdin: mpsc::UnboundedSender<LocalInput>,
@@ -17,6 +23,7 @@ pub struct Connection {
     /// (chmod, ls -la, realpath). `None` for plain local shells —
     /// those don't get a file pane.
     pub wsl_meta: Option<WslMeta>,
+    pub diagnostic_shell: Option<DiagnosticShell>,
 }
 
 #[derive(Clone, Debug)]

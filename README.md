@@ -302,3 +302,10 @@ Third-party components retain their own licences:
 Issues and PRs welcome at <https://github.com/ZerosAndOnesLLC/ezTerm>. Please
 run `cargo test`, `npm --prefix ui run typecheck`, `npm --prefix ui run lint`, and `npm --prefix ui test`
 before opening a PR.
+
+## PicoLink AI Chat (Windows)
+
+1. 오른쪽 위 **AI Chat → 설정**에서 로컬 `pico-link.exe` 경로와 **데이터 COM**을 지정합니다. **연결 확인** 후 **모델 불러오기**를 누르세요. Pi의 PL4 AI가 활성화되어 있어야 하며, 대시보드 등이 같은 COM을 점유하면 해당 연결을 먼저 닫아야 합니다.
+2. 연결된 SSH·로컬 CMD·PowerShell 탭에서 출력 일부를 드래그한 뒤 우클릭 → **AI Chat에 첨부**를 선택합니다. 우클릭 붙여넣기를 쓰는 경우 Ctrl+우클릭으로 메뉴를 엽니다. 첨부는 하나씩, 최대 12,000자이며, 미리보기에서 확인하거나 제거할 수 있습니다. 탭을 바꿔도 첨부 출처는 그대로입니다.
+3. **보내기**를 눌러야 질문과 첨부가 Pi에 전달됩니다. 이전 대화, 전체 스크롤백, 키 입력, 로그인 정보는 수집하지 않습니다. 앱을 닫거나 잠그면 대화가 지워지고, 로컬에 저장되는 항목은 EXE 경로·COM·모델·패널 너비뿐입니다. Pi 설정이 OpenRouter 같은 외부 모델이면 입력도 외부로 나갑니다. 전송 전에 로그의 민감정보를 확인하세요.
+4. 답변의 코드 블록은 문법 색상과 **복사**를 지원합니다. **바로 실행**은 `uptime`, `df -h`, `free -h`, `ss -ltn` 등 허용된 한 줄 조회 명령만, 대상 탭과 명령을 확인하고 **실행**을 눌렀을 때 동작합니다. 답변이 묶인 탭이 활성 상태이고 연결이 동일해야 합니다. SSH는 그 연결의 별도 명령 채널, CMD·PowerShell은 별도 로컬 프로세스를 사용합니다. CMD는 `ver`, PowerShell은 `Get-Date` 같은 조회 명령부터 지원합니다. 현재 작업 디렉터리나 터미널 입력을 건드리지 않고 결과는 채팅에 표시됩니다. 여러 줄이나 나머지 코드는 복사만 지원합니다.

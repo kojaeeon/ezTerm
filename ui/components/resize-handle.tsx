@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 interface Props {
+  side?: 'left' | 'right';
   /** Current width of the owning pane (px). Captured at drag start. */
   width: number;
   min: number;
@@ -43,7 +44,7 @@ const DEFAULT_RESERVE = 320;
  * the terminal on each, and that is not free.
  */
 export function ResizeHandle({
-  width, min, max, defaultWidth, onChange, onChangeEnd, reserve, label,
+  side = 'right', width, min, max, defaultWidth, onChange, onChangeEnd, reserve, label,
 }: Props) {
   const [resizing, setResizing] = useState(false);
   const elRef = useRef<HTMLDivElement>(null);
@@ -66,8 +67,9 @@ export function ResizeHandle({
   function effectiveMax(): number {
     const { min: lo, max: hi, reserve: r } = latest.current;
     const need = typeof r === 'function' ? r() : (r ?? DEFAULT_RESERVE);
-    const left = elRef.current?.parentElement?.getBoundingClientRect().left ?? 0;
-    return Math.max(lo, Math.min(hi, window.innerWidth - left - need));
+    const bounds = elRef.current?.parentElement?.getBoundingClientRect();
+    const available = side === 'left' ? bounds?.right ?? window.innerWidth : window.innerWidth - (bounds?.left ?? 0);
+    return Math.max(lo, Math.min(hi, available - need));
   }
 
   function commit(w: number) {
@@ -111,7 +113,7 @@ export function ResizeHandle({
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       if (ev.buttons === 0) { stop(); return; }
-      dx = ev.clientX - startX;
+      dx = (side === 'left' ? -1 : 1) * (ev.clientX - startX);
       if (!raf) raf = requestAnimationFrame(flush);
     };
     const onUp = (ev: PointerEvent) => {
@@ -137,8 +139,8 @@ export function ResizeHandle({
     const step = e.shiftKey ? KEY_STEP_LARGE : KEY_STEP;
     let next: number | null = null;
     switch (e.key) {
-      case 'ArrowLeft':  next = width - step; break;
-      case 'ArrowRight': next = width + step; break;
+      case 'ArrowLeft':  next = width + (side === 'left' ? step : -step); break;
+      case 'ArrowRight': next = width + (side === 'left' ? -step : step); break;
       case 'Home':       next = defaultWidth; break;
       case 'End':        next = max; break;
       default: return;
@@ -161,7 +163,7 @@ export function ResizeHandle({
         aria-valuemin={min}
         aria-valuemax={max}
         title="Drag to resize · Double-click to reset"
-        className={`absolute top-0 right-0 h-full w-1 cursor-col-resize group z-10 focus-ring ${
+        className={`absolute top-0 ${side === 'left' ? 'left-0' : 'right-0'} h-full w-1 cursor-col-resize group z-10 focus-ring ${
           resizing ? 'bg-accent/60' : 'hover:bg-accent/40 focus-visible:bg-accent/40'
         } transition-colors`}
       >
