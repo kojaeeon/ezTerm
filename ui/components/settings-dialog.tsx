@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { DEFAULT_LOCAL_FILES_SHORTCUT, localFilesShortcutProblem, storedLocalScripts } from '@/lib/local-files-keymap';
+import { PANEL_KEYS, PANEL_KEYMAP, panelShortcutProblem, storedLocalScripts, type PanelKey } from '@/lib/local-files-keymap';
 import { captureScriptShortcut } from '@/lib/terminal-scripts';
 import {
   Bell, Keyboard, Layers, Monitor, Palette, RefreshCw, ShieldCheck, TerminalSquare, X,
@@ -89,16 +89,23 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 /* ---------- sections ---------- */
 
 function KeymapSection() {
-  const value = useSettings((s) => s.settings['keymap.localFiles']);
+  return <Group title="키맵">
+    {PANEL_KEYS.map((key) => <KeymapRow key={key} setting={key} />)}
+  </Group>;
+}
+
+function KeymapRow({ setting }: { setting: PanelKey }) {
+  const settings = useSettings((s) => s.settings);
+  const value = settings[setting];
   const set = useSettings((s) => s.set);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState('');
 
   function assign(shortcut: string) {
-    const problem = localFilesShortcutProblem(shortcut, storedLocalScripts());
+    const problem = panelShortcutProblem(setting, shortcut, settings, storedLocalScripts());
     setError(problem);
     if (problem) return;
-    set('keymap.localFiles', shortcut);
+    set(setting, shortcut);
     setCapturing(false);
   }
 
@@ -117,21 +124,23 @@ function KeymapSection() {
     else setError('Ctrl+Shift+L처럼 보조 키 2개와 문자·숫자·기능 키를 누르세요.');
   }
 
-  const conflict = localFilesShortcutProblem(value, storedLocalScripts());
+  const conflict = panelShortcutProblem(setting, value, settings, storedLocalScripts());
   return (
-    <Group title="키맵">
-      <Row label="로컬 파일 창 열기 / 닫기" hint="eZTerm 안에서만 동작합니다.">
+    <div>
+      <Row label={PANEL_KEYMAP[setting].label + " 열기 / 닫기"} hint="eZTerm 안에서만 동작합니다.">
         <div className="flex flex-wrap justify-end gap-1">
-          <button className="btn-ghost" type="button" aria-pressed={capturing}
+          <button className="btn-ghost" type="button" aria-label={PANEL_KEYMAP[setting].label + " 단축키"} aria-pressed={capturing}
             onBlur={() => setCapturing(false)} onClick={() => { setCapturing(true); setError(''); }} onKeyDown={capture}>
             {capturing ? '키를 누르세요…' : value || '미지정'}
           </button>
           <button className="btn-ghost" type="button" onClick={() => assign('')}>끄기</button>
-          <button className="btn-ghost" type="button" onClick={() => assign(DEFAULT_LOCAL_FILES_SHORTCUT)}>기본값</button>
+          <button className="btn-ghost" type="button" onClick={() => assign(PANEL_KEYMAP[setting].suggested)} title={PANEL_KEYMAP[setting].suggested}>
+            {setting === 'keymap.localFiles' ? '기본값' : '추천 키'}
+          </button>
         </div>
       </Row>
       {(error || conflict) && <p role="alert" className="mt-2 text-xs text-danger">{error || conflict}</p>}
-    </Group>
+    </div>
   );
 }
 

@@ -5,6 +5,7 @@ import { ChevronDown, ScrollText } from 'lucide-react';
 import { useTabs, type Tab } from '@/lib/tabs-store';
 import { toast } from '@/lib/toast';
 import { useSettings } from '@/lib/settings';
+import { matchingPanelShortcut, PANEL_KEYMAP, panelShortcutOwner } from '@/lib/local-files-keymap';
 import { errMessage } from '@/lib/tauri';
 import {
   SCRIPT_STORAGE_KEY, captureScriptShortcut, readScripts, scriptCommandError, scriptShortcutError,
@@ -55,6 +56,8 @@ export function ScriptsMenu() {
   });
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [selection, setSelection] = useState('');
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const menuShortcut = useSettings((s) => s.settings['keymap.scripts']);
   const [dialog, setDialog] = useState<'manage' | TerminalScript | null>(null);
   const tab = useTabs((state) => state.tabs.find((entry) => entry.tabId === state.activeId));
   const minimized = useTabs((state) => state.minimized);
@@ -72,11 +75,29 @@ export function ScriptsMenu() {
     function onKey(event: KeyboardEvent) {
       if (dialogOpen || event.defaultPrevented || !document.hasFocus()
         || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      const shortcut = captureScriptShortcut(event);
+      if (!shortcut) return;
+      const settings = useSettings.getState().settings;
+      if (matchingPanelShortcut(shortcut, settings, scripts) === 'keymap.scripts') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat && menuButton.current) {
+          if (menu) setMenu(null);
+          else {
+            const { activeId, tabs } = useTabs.getState();
+            setSelection(terminalSelection(tabs.find((entry) => entry.tabId === activeId)));
+            const rect = menuButton.current.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom + 3 });
+          }
+          menuButton.current.focus();
+        }
+        return;
+      }
+      // A panel/script collision must never send a terminal command.
+      if (panelShortcutOwner(shortcut, settings)) return;
       const target = event.target;
       if (target instanceof HTMLElement && !target.classList.contains('xterm-helper-textarea')
           && (target.isContentEditable || target.closest('input, textarea, select'))) return;
-      const shortcut = captureScriptShortcut(event);
-      if (!shortcut) return;
       const script = scripts.find((entry) => entry.shortcut === shortcut);
       if (!script) return;
       const { activeId, tabs, minimized } = useTabs.getState();
@@ -87,7 +108,7 @@ export function ScriptsMenu() {
     }
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [dialogOpen, scripts]);
+  }, [dialogOpen, scripts, menu]);
 
   function save(next: TerminalScript[]) {
     localStorage.setItem(SCRIPT_STORAGE_KEY, JSON.stringify(next));
@@ -98,6 +119,8 @@ export function ScriptsMenu() {
     <>
       <button
         type="button"
+        ref={menuButton}
+        title={menuShortcut ? "Scripts (" + menuShortcut + ")" : "Scripts"}
         aria-haspopup="menu"
         aria-expanded={!!menu}
         onMouseDown={(event) => { if (menu) event.stopPropagation(); }}
@@ -167,10 +190,11 @@ function ScriptEditor({ initial, scripts, canRun, selection, onSave, onClose }: 
   const [capturing, setCapturing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const localFilesShortcut = useSettings((s) => s.settings['keymap.localFiles']);
+  const panelSettings = useSettings((s) => s.settings);
+  const panelOwner = panelShortcutOwner(script.shortcut, panelSettings);
   const shortcutError = scriptShortcutError(script, scripts)
-    || (script.shortcut && script.shortcut === localFilesShortcut && script.shortcut !== initial.shortcut
-      ? 'This shortcut is assigned to Local files in Settings → 키맵.' : '');
+    || (panelOwner
+      ? PANEL_KEYMAP[panelOwner].label + '에서 사용 중인 키입니다. Settings → 키맵에서 변경하세요.' : '');
   const commandError = scriptCommandError(script.command);
 
   function capture(event: ReactKeyboardEvent<HTMLButtonElement>) {

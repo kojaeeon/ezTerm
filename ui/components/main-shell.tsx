@@ -7,7 +7,7 @@ import { ATTACH_EVENT, type ChatAttachment } from '@/lib/pico-chat';
 import { LocalFilesPane } from './local-files-pane';
 import { EzEdit } from './ezedit';
 import { FileCompareContext, type CompareBaseline } from './file-compare-context';
-import { localFilesShortcutProblem, storedLocalScripts } from '@/lib/local-files-keymap';
+import { matchingPanelShortcut, panelShortcutOwner, storedLocalScripts } from '@/lib/local-files-keymap';
 import { captureScriptShortcut } from '@/lib/terminal-scripts';
 import { api } from '@/lib/tauri';
 import { useTabs } from '@/lib/tabs-store';
@@ -56,7 +56,9 @@ export function MainShell({ onLock }: { onLock: () => void }) {
   const [localEditPath, setLocalEditPath] = useState<string | null>(null);
   const [baseline, setBaseline] = useState<CompareBaseline | null>(null);
   const localFilesToggle = useRef<HTMLButtonElement>(null);
+  const chatToggle = useRef<HTMLButtonElement>(null);
   const localFilesShortcut = useSettings((s) => s.settings['keymap.localFiles']);
+  const chatShortcut = useSettings((s) => s.settings['keymap.aiChat']);
 
   function openLocalEditor(path: string) {
     if (localEditPath) {
@@ -233,22 +235,30 @@ export function MainShell({ onLock }: { onLock: () => void }) {
   }, []);
 
   useEffect(() => {
-    function onLocalFilesKey(event: KeyboardEvent) {
-      if (!localFilesShortcut || event.defaultPrevented
-          || document.querySelector('[aria-modal="true"], dialog[open]')
-          || captureScriptShortcut(event) !== localFilesShortcut
-          || localFilesShortcutProblem(localFilesShortcut, storedLocalScripts())) return;
+    function onPanelKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      const shortcut = captureScriptShortcut(event);
+      const settings = useSettings.getState().settings;
+      const owner = panelShortcutOwner(shortcut, settings);
+      if (owner !== 'keymap.localFiles' && owner !== 'keymap.aiChat') return;
+      const key = matchingPanelShortcut(shortcut, settings, storedLocalScripts());
+      if (key !== 'keymap.localFiles' && key !== 'keymap.aiChat') return;
       event.preventDefault();
       event.stopPropagation();
-      if (!event.repeat) {
+      if (event.repeat) return;
+      if (key === 'keymap.localFiles') {
         if (event.target instanceof HTMLElement
           && event.target.closest('[aria-label="Local file explorer"]')) localFilesToggle.current?.focus();
         setLocalFilesOpen((open) => !open);
+      } else {
+        if (event.target instanceof HTMLElement
+          && event.target.closest('[aria-label="AI Chat"]')) chatToggle.current?.focus();
+        setChatOpen((open) => !open);
       }
     }
-    window.addEventListener('keydown', onLocalFilesKey, true);
-    return () => window.removeEventListener('keydown', onLocalFilesKey, true);
-  }, [localFilesShortcut]);
+    window.addEventListener('keydown', onPanelKey, true);
+    return () => window.removeEventListener('keydown', onPanelKey, true);
+  }, []);
 
   // Global Ctrl+B toggles the sidebar.
   useEffect(() => {
@@ -308,13 +318,13 @@ export function MainShell({ onLock }: { onLock: () => void }) {
         )}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
           <div className="h-8 px-2 border-b border-border bg-surface flex items-center shrink-0">
-            <button type="button" ref={localFilesToggle} aria-pressed={localFilesOpen} onClick={() => setLocalFilesOpen((open) => !open)} className="flex items-center gap-1.5 px-2 py-1 rounded text-xs hover:bg-surface2 focus-ring" title="Show or hide local file explorer">
+            <button type="button" ref={localFilesToggle} aria-pressed={localFilesOpen} onClick={() => setLocalFilesOpen((open) => !open)} className="flex items-center gap-1.5 px-2 py-1 rounded text-xs hover:bg-surface2 focus-ring" title={`Show or hide local file explorer${localFilesShortcut ? ` (${localFilesShortcut})` : ""}`}>
               <HardDrive size={13} />Local files
             </button>
             <ScriptsMenu />
-            <button type="button" aria-pressed={chatOpen} onClick={() => setChatOpen(value => !value)}
+            <button type="button" ref={chatToggle} aria-pressed={chatOpen} onClick={() => setChatOpen(value => !value)}
               className="order-last ml-auto flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-surface2 focus-ring"
-              title="PicoLink AI Chat"><MessageSquare size={13} /> AI Chat</button>
+              title={`PicoLink AI Chat${chatShortcut ? ` (${chatShortcut})` : ""}`}><MessageSquare size={13} /> AI Chat</button>
             {baseline && <div className="min-w-0 flex items-center gap-1 ml-2 text-xs" aria-label="비교 기준 파일">
               <span className="truncate rounded bg-accent/10 px-1.5 py-1 text-accent" title={baseline.path}>비교 기준 · {baseline.name}</span>
               <button type="button" className="shrink-0 rounded px-1.5 py-1 text-muted hover:bg-surface2 focus-ring"

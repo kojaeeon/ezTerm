@@ -303,6 +303,12 @@ Issues and PRs welcome at <https://github.com/ZerosAndOnesLLC/ezTerm>. Please
 run `cargo test`, `npm --prefix ui run typecheck`, `npm --prefix ui run lint`, and `npm --prefix ui test`
 before opening a PR.
 
+## 패널 단축키
+
+Settings → **키맵**에서 로컬 파일 창, AI Chat, Scripts 메뉴의 열기/닫기 키를 각각 등록할 수 있습니다.
+로컬 파일 창 기본값은 Ctrl+Shift+L이며, AI Chat(Ctrl+Shift+A 추천)과 Scripts(Ctrl+Shift+S 추천)는 기존 사용자 키와의 충돌을 피하려고 미지정 상태에서 시작합니다. 추천 키 또는 직접 키를 등록한 뒤 같은 키로 열고 닫습니다. 지정한 조합은 즉시 저장됩니다.
+기존 스크립트 키나 다른 패널 키와 겹치면 등록할 수 없습니다. 키맵의 Scripts 메뉴 키는 메뉴만 열고 명령은 실행하지 않습니다.
+
 ## PicoLink AI Chat (Windows)
 
 1. 오른쪽 위 **AI Chat → 설정**에서 로컬 `pico-link.exe` 경로와 **데이터 COM**을 지정합니다. **연결 확인** 후 **모델 불러오기**를 누르세요. Pi의 PL4 AI가 활성화되어 있어야 하며, 대시보드 등이 같은 COM을 점유하면 해당 연결을 먼저 닫아야 합니다.

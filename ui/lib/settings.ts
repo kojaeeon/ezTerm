@@ -14,7 +14,7 @@
  * convenience, not a preference a user expects to roam with a backup.
  */
 import { create } from 'zustand';
-import { DEFAULT_LOCAL_FILES_SHORTCUT } from './local-files-keymap';
+import { PANEL_KEYMAP } from './local-files-keymap';
 import { api } from './tauri';
 import { toast } from './toast';
 import { errMessage } from './tauri';
@@ -27,6 +27,8 @@ export type TabLabel    = 'name' | 'userhost';
 
 export interface Settings {
   'keymap.localFiles':           string;
+  'keymap.aiChat':               string;
+  'keymap.scripts':              string;
   'terminal.scrollback':         number;
   'terminal.fontSize':           number;
   'terminal.fontFamily':         string;
@@ -66,7 +68,9 @@ type Spec<T> =
   | { kind: 'enum';   default: T; values: readonly T[] };
 
 export const SPEC: { [K in SettingKey]: Spec<Settings[K]> } = {
-  'keymap.localFiles':           { kind: 'string', default: DEFAULT_LOCAL_FILES_SHORTCUT, maxLen: 28 },
+  'keymap.localFiles':           { kind: 'string', default: PANEL_KEYMAP['keymap.localFiles'].default, maxLen: 28 },
+  'keymap.aiChat':               { kind: 'string', default: PANEL_KEYMAP['keymap.aiChat'].default, maxLen: 28 },
+  'keymap.scripts':              { kind: 'string', default: PANEL_KEYMAP['keymap.scripts'].default, maxLen: 28 },
   'terminal.scrollback':         { kind: 'int', default: 5000, min: 0, max: 100_000 },
   'terminal.fontSize':           { kind: 'int', default: 13, min: 8, max: 48 },
   'terminal.fontFamily':         { kind: 'string', default: '', maxLen: 200 },

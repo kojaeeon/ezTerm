@@ -7,6 +7,15 @@ describe('parseSetting', () => {
     expect(parseSetting('terminal.bell', undefined)).toBe('none');
   });
 
+  it('keeps panel shortcuts independently persistent and opt-in', () => {
+    expect(parseSetting('keymap.localFiles', null)).toBe('Ctrl+Shift+L');
+    expect(parseSetting('keymap.aiChat', null)).toBe('');
+    expect(parseSetting('keymap.scripts', null)).toBe('');
+    expect(parseSetting('keymap.aiChat', 'Ctrl+Shift+A')).toBe('Ctrl+Shift+A');
+    expect(parseSetting('keymap.scripts', 'Ctrl+Shift+S')).toBe('Ctrl+Shift+S');
+    expect(parseSetting('keymap.localFiles', '')).toBe('');
+  });
+
   it('parses booleans strictly', () => {
     expect(parseSetting('terminal.copyOnSelect', 'true')).toBe(true);
     expect(parseSetting('terminal.copyOnSelect', 'false')).toBe(false);
